@@ -19,6 +19,7 @@ import { BooksDomain } from './domains/books/BooksDomain';
 import { LibraryDomain } from './domains/library/LibraryDomain';
 import { ExamsDomain } from './domains/exams/ExamsDomain';
 import { ParentPortal } from './domains/parent/ParentPortal';
+import { TeacherPortal } from './domains/teachers/TeacherPortal';
 
 function HomeRedirect() {
   const { role } = useSchool();
@@ -35,6 +36,14 @@ export default function App() {
           <AppShell>
             <Routes>
               <Route path="/" element={<HomeRedirect />} />
+              <Route
+                path="/portal"
+                element={
+                  <RoleGuard path="/portal">
+                    <TeacherPortal />
+                  </RoleGuard>
+                }
+              />
               <Route
                 path="/accounts"
                 element={

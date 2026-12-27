@@ -41,8 +41,6 @@ const TEACHERS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', t.id, 'staffNumber', t.staff_number, 'name', t.name, 'roleTitle', t.role_title,
     'phone', t.phone, 'email', t.email, 'tscNumber', t.tsc_number, 'subjects', t.subjects,
-    'assignedClasses', (SELECT coalesce(json_agg(json_build_object('grade', c.grade, 'stream', c.stream)
-        ORDER BY c.grade, c.stream), '[]') FROM teacher_classes c WHERE c.teacher_id = t.id),
     'attendanceToday', t.attendance,
     'leaveStatus', coalesce((SELECT CASE r.status WHEN 'Rejected' THEN 'None' ELSE r.status END
         FROM leave_requests r WHERE r.teacher_id = t.id ORDER BY r.requested_at DESC LIMIT 1), 'None')
@@ -51,14 +49,23 @@ SELECT coalesce(json_agg(json_build_object(
 const TIMETABLE: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', l.id, 'day', l.day, 'period', l.period, 'subject', l.subject, 'teacherId', l.teacher_id,
-    'grade', l.grade, 'stream', l.stream, 'room', l.room
+    'teacherName', t.name, 'grade', l.grade, 'stream', l.stream, 'room', l.room
 ) ORDER BY array_position(ARRAY['Monday','Tuesday','Wednesday','Thursday','Friday'], l.day), l.period), '[]')::text
-FROM timetable l"#;
+FROM timetable l JOIN teachers t ON t.id = l.teacher_id"#;
 
 const STREAMS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
-    'id', id, 'grade', grade, 'stream', stream, 'capacity', capacity, 'room', room, 'classTeacherId', ''
-) ORDER BY grade, stream), '[]')::text FROM streams"#;
+    'id', s.id, 'grade', s.grade, 'stream', s.stream, 'capacity', s.capacity, 'room', s.room,
+    'classTeacherId', coalesce(s.class_teacher_id::text, ''), 'classTeacherName', coalesce(t.name, '')
+) ORDER BY s.grade, s.stream), '[]')::text
+FROM streams s LEFT JOIN teachers t ON t.id = s.class_teacher_id"#;
+
+const CLASS_SUBJECTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', c.id, 'grade', c.grade, 'stream', c.stream, 'subject', c.subject,
+    'teacherId', c.teacher_id, 'teacherName', t.name
+) ORDER BY c.grade, c.stream, c.subject), '[]')::text
+FROM class_subjects c JOIN teachers t ON t.id = c.teacher_id"#;
 
 const LEAVE: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
@@ -72,7 +79,7 @@ const REGISTERS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', r.id, 'date', r.date, 'lesson', r.subject || ' (' || r.period || ')', 'subject', r.subject,
     'period', r.period, 'grade', r.grade, 'stream', r.stream, 'teacherId', coalesce(r.teacher_id::text, ''),
-    'teacherName', r.teacher_name, 'submittedAt', r.submitted_at, 'syncStatus', 'synced',
+    'teacherName', r.teacher_name, 'note', r.note, 'submittedAt', r.submitted_at, 'syncStatus', 'synced',
     'entries', (SELECT coalesce(json_agg(json_build_object('studentId', s.id,
         'admissionNumber', s.admission_number, 'studentName', s.name, 'status', e.mark)
         ORDER BY s.admission_number), '[]')
@@ -137,6 +144,11 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
     let guardian_ids = if role == "Parent" { own_records(db, "guardians", &user).await? } else { Vec::new() };
     let classes = classes_of(db, &teacher_ids).await?;
 
+    let mut streams = rows(db, STREAMS, None).await?;
+    // The class a teacher is in charge of. Much of what they see stops at it.
+    let in_charge: Vec<String> =
+        streams.iter().filter(|s| has(&teacher_ids, text(s, "classTeacherId"))).map(class_of).collect();
+
     let mut students = rows(db, STUDENTS, None).await?;
     match role {
         "Teacher" => students.retain(|s| has(&classes, &class_of(s))),
@@ -148,7 +160,15 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
     let mut guardians = rows(db, GUARDIANS, None).await?;
     match role {
         "Admin" | "Registrar" | "Bursar" => {}
-        "Teacher" => guardians.retain(|g| linked(g, "studentIds", &student_ids)),
+        // Parents' contacts are for the class teacher.
+        "Teacher" => {
+            let own: Vec<String> = students
+                .iter()
+                .filter(|s| has(&in_charge, &class_of(s)))
+                .map(|s| text(s, "id").to_owned())
+                .collect();
+            guardians.retain(|g| linked(g, "studentIds", &own));
+        }
         "Parent" => guardians.retain(|g| has(&guardian_ids, text(g, "id"))),
         _ => guardians.clear(),
     }
@@ -161,6 +181,12 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         };
         student["guardianId"] = json!(first.unwrap_or_default());
         trim_student(student, role);
+        // Health notes matter to anyone teaching the pupil; discipline notes only to their class teacher.
+        if role == "Teacher" && !has(&in_charge, &class_of(student)) {
+            student["disciplineNote"] = json!("");
+            student["guardianId"] = json!("");
+            student["guardianIds"] = json!([]);
+        }
         if role == "Parent" {
             student["guardianIds"] = json!(guardian_ids);
         }
@@ -169,16 +195,34 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
     let mut teachers = rows(db, TEACHERS, None).await?;
     let mut timetable = rows(db, TIMETABLE, None).await?;
     let mut leave = rows(db, LEAVE, None).await?;
+    let mut subjects = rows(db, CLASS_SUBJECTS, None).await?;
     match role {
         "Admin" => {}
         "Teacher" => {
             teachers.retain(|t| has(&teacher_ids, text(t, "id")));
-            timetable.retain(|l| has(&teacher_ids, text(l, "teacherId")));
+            // A class teacher follows everything taught in their class; others only their own subjects.
+            let theirs = |l: &Value| has(&teacher_ids, text(l, "teacherId")) || has(&in_charge, &class_of(l));
+            timetable.retain(&theirs);
+            subjects.retain(&theirs);
             leave.retain(|l| has(&teacher_ids, text(l, "teacherId")));
         }
         _ => {
             teachers.clear();
             timetable.clear();
+            // The exams office needs to know who enters which marks, and the registrar who teaches a class.
+            if !matches!(role, "Registrar" | "Exams officer") {
+                subjects.clear();
+            }
+            // A parent knows their own child's class teacher, and nobody else's.
+            let own: Vec<String> = students.iter().map(class_of).collect();
+            if !matches!(role, "Registrar" | "Exams officer") {
+                for stream in &mut streams {
+                    if role != "Parent" || !has(&own, &class_of(stream)) {
+                        stream["classTeacherId"] = json!("");
+                        stream["classTeacherName"] = json!("");
+                    }
+                }
+            }
             leave.clear();
         }
     }
@@ -186,7 +230,10 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
     let mut registers = rows(db, REGISTERS, None).await?;
     match role {
         "Admin" => {}
-        "Teacher" => registers.retain(|r| has(&teacher_ids, text(r, "teacherId")) || has(&classes, &class_of(r))),
+        // Their own lessons, and everything about the class they are in charge of.
+        "Teacher" => {
+            registers.retain(|r| has(&teacher_ids, text(r, "teacherId")) || has(&in_charge, &class_of(r)));
+        }
         "Parent" => {
             // Only their own children's lines: never the rest of the class.
             registers.retain_mut(|r| {
@@ -194,6 +241,8 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
                 entries.retain(|e| has(&student_ids, text(e, "studentId")));
                 let own = !entries.is_empty();
                 r["corrections"] = json!([]);
+                // Teachers' notes are between staff.
+                r["note"] = json!("");
                 own
             });
         }
@@ -210,7 +259,8 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "guardians": guardians,
         "teachers": teachers,
         "timetable": timetable,
-        "streams": rows(db, STREAMS, None).await?,
+        "streams": streams,
+        "classSubjects": subjects,
         "leaveRequests": leave,
         "registerSubmissions": registers,
         "auditLogs": audit,

@@ -41,12 +41,13 @@ pub async fn submit(
         return reject(StatusCode::BAD_REQUEST, "A register can only be taken on the day of the lesson.");
     }
 
+    let note = optional(&body, "note", 500)?;
     let present = strings(&body["present"]);
     let late = strings(&body["late"]);
     let mut tx = state.db.begin().await?;
     let (id,): (String,) = sqlx::query_as(
-        "INSERT INTO registers (date, period, subject, grade, stream, teacher_id, teacher_name)
-         VALUES ($1::date, $2, $3, $4, $5, $6::uuid, $7) RETURNING id::text",
+        "INSERT INTO registers (date, period, subject, grade, stream, teacher_id, teacher_name, note)
+         VALUES ($1::date, $2, $3, $4, $5, $6::uuid, $7, $8) RETURNING id::text",
     )
     .bind(date.to_string())
     .bind(&period)
@@ -55,6 +56,7 @@ pub async fn submit(
     .bind(&stream)
     .bind(&teacher_id)
     .bind(&teacher_name)
+    .bind(&note)
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| refused(e, "A register for this class and lesson is already submitted."))?;
@@ -126,6 +128,13 @@ pub async fn change(
         .execute(&mut *tx)
         .await?
         .rows_affected();
+    }
+    if body.get("note").is_some() {
+        sqlx::query("UPDATE registers SET note = $2 WHERE id::text = $1")
+            .bind(&id)
+            .bind(optional(&body, "note", 500)?)
+            .execute(&mut *tx)
+            .await?;
     }
     if !same_day {
         sqlx::query(

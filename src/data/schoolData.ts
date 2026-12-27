@@ -112,8 +112,20 @@ export interface StreamConfig {
   grade: GradeLevel;
   stream: StreamName;
   capacity: number;
+  /** The teacher in charge of the class, or empty. */
   classTeacherId: string;
+  classTeacherName: string;
   room: string;
+}
+
+/** Who teaches a subject in a class. */
+export interface ClassSubject {
+  id: string;
+  grade: GradeLevel;
+  stream: StreamName;
+  subject: string;
+  teacherId: string;
+  teacherName: string;
 }
 
 export interface Guardian {
@@ -172,6 +184,8 @@ export interface RegisterSubmission {
   teacherName: string;
   subject: string;
   period: string;
+  /** What the teacher wrote about the lesson. Staff only. */
+  note: string;
   submittedAt: string; // ISO
   syncStatus: 'synced' | 'pending_offline';
   entries: RegisterEntry[];
@@ -252,7 +266,6 @@ export interface Teacher {
   email: string;
   tscNumber: string;
   subjects: string[];
-  assignedClasses: { grade: GradeLevel; stream: StreamName }[];
   attendanceToday: 'Present' | 'Absent' | 'On Leave' | 'Late';
   leaveStatus: 'None' | 'Pending' | 'Approved';
 }
@@ -263,6 +276,7 @@ export interface TimetableSlot {
   period: string;
   subject: string;
   teacherId: string;
+  teacherName: string;
   grade: GradeLevel;
   stream: StreamName;
   room: string;
@@ -620,7 +634,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
     '/parent',
   ],
   Registrar: ['/registration', '/students'],
-  Teacher: ['/registration', '/students', '/exams', '/teachers'],
+  Teacher: ['/portal', '/exams'],
   Bursar: ['/finance'],
   'Exams officer': ['/exams', '/registration'],
   'Transport officer': ['/transport'],
@@ -634,7 +648,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
 export const ROLE_HOME: Record<UserRole, string> = {
   Admin: '/',
   Registrar: '/registration',
-  Teacher: '/registration',
+  Teacher: '/portal',
   Bursar: '/finance',
   'Exams officer': '/exams',
   'Transport officer': '/transport',
@@ -684,6 +698,7 @@ function buildSeedState() {
     stream: s.stream,
     capacity: s.capacity,
     classTeacherId: '',
+    classTeacherName: '',
     room: s.room,
   }));
 
@@ -721,6 +736,7 @@ function buildSeedState() {
     guardians: [] as Guardian[],
     teachers: [] as Teacher[],
     timetable: [] as TimetableSlot[],
+    classSubjects: [] as ClassSubject[],
     leaveRequests: [] as LeaveRequest[],
     buses: [] as Bus[],
     routes: [] as TransportRoute[],
@@ -760,7 +776,7 @@ const STORAGE_KEY = 'mlimani_ridge_sms_v2';
 
 // These live in the database. They are never written to the browser.
 const SERVER_KEYS = [
-  'students', 'guardians', 'teachers', 'timetable', 'streams', 'leaveRequests', 'registerSubmissions',
+  'students', 'guardians', 'teachers', 'timetable', 'streams', 'classSubjects', 'leaveRequests', 'registerSubmissions',
 ] as const;
 
 type ServerRecords = Pick<SchoolState, (typeof SERVER_KEYS)[number]>;
@@ -829,9 +845,9 @@ export interface SchoolContextValue {
   updateStreamCapacity: (grade: GradeLevel, stream: StreamName, newCapacity: number) => void;
   updateKemisRecord: (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => void;
   /** Ticked pupils are present, late ones late, and the rest absent. */
-  submitClassRegister: (lessonId: string, present: string[], late: string[]) => Promise<Outcome>;
+  submitClassRegister: (lessonId: string, present: string[], late: string[], note: string) => Promise<Outcome>;
   /** A reason is needed once the day of the register has passed. */
-  changeRegister: (id: string, entries: RegisterEntry[], reason: string) => Promise<Outcome>;
+  changeRegister: (id: string, entries: RegisterEntry[], reason: string, note: string) => Promise<Outcome>;
   // Finance
   matchPayment: (paymentId: string, admissionNumber: string) => void;
   sendStkPushMock: (admissionNumber: string, phone: string, amountKES: number) => MpesaPayment;
@@ -839,6 +855,10 @@ export interface SchoolContextValue {
   // Approvals
   decideApproval: (approvalId: string, decision: 'Approved' | 'Rejected', note?: string) => void;
   // Teachers
+  /** An empty teacher leaves the class without one. */
+  setClassTeacher: (streamId: string, teacherId: string) => Promise<Outcome>;
+  /** Also moves the subject's lessons to the teacher. An empty teacher removes the subject. */
+  setSubjectTeacher: (streamId: string, subject: string, teacherId: string) => Promise<Outcome>;
   updateTeacherAttendance: (teacherId: string, status: Teacher['attendanceToday']) => void;
   decideLeave: (leaveId: string, status: 'Approved' | 'Rejected') => void;
   requestLeave: (leave: Omit<LeaveRequest, 'id' | 'status'>) => void;
@@ -973,14 +993,16 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const userName = `${account.name} (${role})`;
   sessionNames[role] = userName;
 
-  // A teacher reaches the classes they are assigned to or have lessons with
+  // A teacher reaches the class they are in charge of and those they teach
   const canAccessClass = useCallback(
     (grade: GradeLevel, stream: StreamName) =>
       role !== 'Teacher' ||
-      [...(activeTeacher?.assignedClasses ?? []), ...state.timetable.filter((l) => l.teacherId === activeTeacher?.id)].some(
-        (c) => c.grade === grade && c.stream === stream,
-      ),
-    [role, activeTeacher, state.timetable],
+      (activeTeacherId !== '' &&
+        (state.streams.some((s) => s.classTeacherId === activeTeacherId && s.grade === grade && s.stream === stream) ||
+          [...state.classSubjects, ...state.timetable].some(
+            (x) => x.teacherId === activeTeacherId && x.grade === grade && x.stream === stream,
+          ))),
+    [role, activeTeacherId, state.streams, state.classSubjects, state.timetable],
   );
 
   // Loans past their due date show as overdue
@@ -1133,15 +1155,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const submitClassRegister = useCallback(
-    (lessonId: string, present: string[], late: string[]) => send('/api/registers', 'POST', { lessonId, present, late }),
+    (lessonId: string, present: string[], late: string[], note: string) =>
+      send('/api/registers', 'POST', { lessonId, present, late, note }),
     [send],
   );
 
   const changeRegister = useCallback(
-    (id: string, entries: RegisterEntry[], reason: string) =>
+    (id: string, entries: RegisterEntry[], reason: string, note: string) =>
       send(`/api/registers/${id}`, 'PUT', {
         marks: Object.fromEntries(entries.map((e) => [e.studentId, e.status])),
         reason,
+        note,
       }),
     [send],
   );
@@ -1272,6 +1296,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (teacherId: string, status: Teacher['attendanceToday']) =>
       sendOrWarn(`/api/teachers/${teacherId}/attendance`, 'PUT', { status }),
     [sendOrWarn],
+  );
+
+  const setClassTeacher = useCallback(
+    (streamId: string, teacherId: string) => send(`/api/streams/${streamId}/class-teacher`, 'PUT', { teacherId }),
+    [send],
+  );
+
+  const setSubjectTeacher = useCallback(
+    (streamId: string, subject: string, teacherId: string) =>
+      send(`/api/streams/${streamId}/subjects`, 'PUT', { subject, teacherId }),
+    [send],
   );
 
   const decideLeave = useCallback(
@@ -1629,6 +1664,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const list: AlertItem[] = [];
     const state = viewState;
 
+    // 0. Classes nobody is in charge of
+    const unled = state.streams.filter((s) => !s.classTeacherId);
+    if (unled.length > 0) {
+      list.push({
+        id: 'al-class-teacher',
+        urgency: 'medium',
+        domain: 'teachers',
+        title: `${unled.length} classes without a class teacher`,
+        detail: unled.map((s) => `Grade ${s.grade} ${s.stream}`).join(', '),
+        route: '/teachers',
+      });
+    }
+
     // 1. Expiring bus insurance / inspection
     state.buses.forEach((b) => {
       const insDays = daysUntil(b.insuranceExpiry);
@@ -1779,6 +1827,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sendStkPushMock,
         addExpense,
         decideApproval,
+        setClassTeacher,
+        setSubjectTeacher,
         updateTeacherAttendance,
         decideLeave,
         requestLeave,

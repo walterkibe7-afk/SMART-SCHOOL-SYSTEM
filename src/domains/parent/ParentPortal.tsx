@@ -21,6 +21,7 @@ const COPY = {
     title: 'Parent Portal',
     welcome: 'Welcome',
     children: 'Your children',
+    classTeacher: 'Class teacher',
     fees: 'Fee Balance & Receipts',
     termFee: 'Term fee',
     paid: 'Paid',
@@ -46,6 +47,7 @@ const COPY = {
     title: 'Tovuti ya Mzazi',
     welcome: 'Karibu',
     children: 'Watoto wako',
+    classTeacher: 'Mwalimu wa darasa',
     fees: 'Salio la Karo na Risiti',
     termFee: 'Karo ya muhula',
     paid: 'Imelipwa',
@@ -164,6 +166,7 @@ export const ParentPortal: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {children.map((ch) => {
             const active = ch.id === child.id;
+            const teacher = state.streams.find((s) => s.grade === ch.grade && s.stream === ch.stream)?.classTeacherName;
             return (
               <button
                 key={ch.id}
@@ -181,6 +184,7 @@ export const ParentPortal: React.FC = () => {
                 <p className="text-base font-semibold">{ch.name}</p>
                 <p className={`text-[13px] font-mono tabular-nums mt-0.5 ${active ? 'text-slate-200' : 'text-slate-600'}`}>
                   {ch.admissionNumber} · Grade {ch.grade} {ch.stream}
+                  {teacher && <span className="block">{t.classTeacher}: {teacher}</span>}
                 </p>
               </button>
             );

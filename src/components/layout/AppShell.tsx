@@ -20,6 +20,7 @@ import {
   RotateCcw,
   KeyRound,
   UserCog,
+  UserRound,
 } from 'lucide-react';
 import {
   ROLE_HOME,
@@ -38,6 +39,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { path: '/', label: 'Dashboard', icon: LayoutDashboard, group: 'Core' },
+  { path: '/portal', label: 'My Portal', icon: UserRound, group: 'Core' },
   { path: '/registration', label: 'Class Registration', icon: ClipboardCheck, group: 'Core' },
   { path: '/students', label: 'Students & Parents', icon: Users, group: 'Core' },
   { path: '/exams', label: 'Exams', icon: FileSpreadsheet, group: 'Core' },

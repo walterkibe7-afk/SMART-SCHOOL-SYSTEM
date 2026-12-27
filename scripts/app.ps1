@@ -4,8 +4,9 @@
 #   -Test      run the Rust tests instead
 #   -CreateAdmin  make an Admin account (the app must be running)
 #   -DevAccounts  make one local test account per role (the app must be running)
+#   -TeacherAccounts  give every dummy teacher (@example.com) a login and password, listed in test-accounts.csv
 #   -Stop      stop the containers (the data is kept)
-param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$NoWeb, [int]$WebPort = 3000)
+param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$NoWeb, [int]$WebPort = 3000)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $backend = Join-Path $root 'backend'
@@ -87,7 +88,7 @@ if ($Test) {
     return
 }
 # The account commands need the app running; start it if it is not.
-if ($CreateAdmin -or $DevAccounts) {
+if ($CreateAdmin -or $DevAccounts -or $TeacherAccounts) {
     $running = (Test-Container 'mlimani-api') -and ((podman inspect mlimani-api --format '{{.State.Running}}') -eq 'true')
     $database = (Test-Container 'mlimani-db') -and ((podman inspect mlimani-db --format '{{.State.Running}}') -eq 'true')
     if (-not ($running -and $database)) { & $PSCommandPath -WebPort $WebPort }
@@ -95,6 +96,13 @@ if ($CreateAdmin -or $DevAccounts) {
 if ($CreateAdmin) {
     podman exec -it mlimani-api school-api create-admin
     Assert-Ok 'Creating the admin'
+    return
+}
+if ($TeacherAccounts) {
+    $lines = podman exec mlimani-api school-api dummy-teacher-accounts
+    Assert-Ok 'Creating the teacher accounts'
+    Set-Content -Path (Join-Path $root 'test-accounts.csv') -Encoding utf8 -Value (@('email,password,name') + $lines)
+    Write-Host "$(@($lines).Count) teacher logins are listed in test-accounts.csv"
     return
 }
 if ($DevAccounts) {

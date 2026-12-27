@@ -26,6 +26,8 @@ pub fn routes() -> Router<AppState> {
         .route("/api/students/{id}", patch(write::update_student))
         .route("/api/students/{id}/payments", post(write::add_payment))
         .route("/api/streams/{id}", patch(write::update_stream))
+        .route("/api/streams/{id}/class-teacher", put(write::set_class_teacher))
+        .route("/api/streams/{id}/subjects", put(write::set_subject_teacher))
         .route("/api/guardians", post(write::add_guardian))
         .route("/api/teachers", post(write::add_teacher))
         .route("/api/teachers/{id}/attendance", put(write::set_attendance))
@@ -62,10 +64,11 @@ async fn own_records(db: &PgPool, table: &'static str, user: &User) -> Result<Ve
     Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
-/// Classes (as `5-Blue`) a teacher is assigned to or has lessons with.
+/// Classes (as `5-Blue`) a teacher is in charge of, teaches a subject in or has lessons with.
 async fn classes_of(db: &PgPool, teacher_ids: &[String]) -> Result<Vec<String>> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT grade || '-' || stream FROM teacher_classes WHERE teacher_id::text = ANY($1)
+        "SELECT grade || '-' || stream FROM streams WHERE class_teacher_id::text = ANY($1)
+         UNION SELECT grade || '-' || stream FROM class_subjects WHERE teacher_id::text = ANY($1)
          UNION SELECT grade || '-' || stream FROM timetable WHERE teacher_id::text = ANY($1)",
     )
     .bind(teacher_ids)

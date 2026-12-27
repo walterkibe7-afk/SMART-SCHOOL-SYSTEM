@@ -6,4 +6,6 @@ coverage/
 *.log
 logs/
 .env*
+test-accounts.csv
 !.env.example
+backups/

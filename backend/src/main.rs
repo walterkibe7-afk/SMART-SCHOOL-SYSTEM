@@ -55,6 +55,18 @@ fn explain(error: Error) -> String {
     }
 }
 
+/// The password of local test accounts. Refused on a live server.
+fn shared_password() -> Result<String, String> {
+    if secure_cookie() {
+        return Err("Not on a live server.".into());
+    }
+    let shared = env::var("DEV_ACCOUNT_PASSWORD").map_err(|_| "DEV_ACCOUNT_PASSWORD is not set")?;
+    if !password::acceptable(&shared) {
+        return Err("DEV_ACCOUNT_PASSWORD must be 8 to 128 characters.".into());
+    }
+    Ok(shared)
+}
+
 /// Commands run by hand on the server.
 async fn account_command(command: &str) -> Result<(), String> {
     match command {
@@ -74,13 +86,7 @@ async fn account_command(command: &str) -> Result<(), String> {
         }
         // One local test account per role, all with the password in DEV_ACCOUNT_PASSWORD.
         "dev-accounts" => {
-            if secure_cookie() {
-                return Err("Not on a live server.".into());
-            }
-            let shared = env::var("DEV_ACCOUNT_PASSWORD").map_err(|_| "DEV_ACCOUNT_PASSWORD is not set")?;
-            if !password::acceptable(&shared) {
-                return Err("DEV_ACCOUNT_PASSWORD must be 8 to 128 characters.".into());
-            }
+            let shared = shared_password()?;
             let pool = database().await?;
             for role in users::ROLES {
                 let username = if role == "Parent" {
@@ -96,7 +102,46 @@ async fn account_command(command: &str) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("Commands: create-admin, dev-accounts".into()),
+        // A login for every made-up teacher, meaning one with an @example.com address, each with a
+        // new password of its own. Prints "email,password,name". Real teachers are never touched.
+        "dummy-teacher-accounts" => {
+            if secure_cookie() {
+                return Err("Not on a live server.".into());
+            }
+            let pool = database().await?;
+            let teachers: Vec<(String, String)> = sqlx::query_as(
+                "SELECT lower(email), name FROM teachers WHERE email LIKE '%@example.com' ORDER BY email",
+            )
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            for (email, name) in teachers {
+                let new = password::temporary().map_err(explain)?;
+                match users::create(&pool, &email, &name, "Teacher", new.clone(), false).await {
+                    Ok(_) => {}
+                    // The account is already there: give it the new password.
+                    Err(Error::Rejected(..)) => {
+                        let hash = password::hash(new.clone()).await.map_err(explain)?;
+                        let done = sqlx::query(
+                            "UPDATE users SET password_hash = $2, must_change_password = false
+                             WHERE username = $1 AND role = 'Teacher'",
+                        )
+                        .bind(&email)
+                        .bind(hash)
+                        .execute(&pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        if done.rows_affected() == 0 {
+                            continue;
+                        }
+                    }
+                    Err(error) => return Err(explain(error)),
+                }
+                println!("{email},{new},{name}");
+            }
+            Ok(())
+        }
+        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts".into()),
     }
 }
 

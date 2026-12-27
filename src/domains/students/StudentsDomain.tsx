@@ -235,6 +235,7 @@ export const StudentsDomain: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div><p className="text-[12px] text-slate-500">Admission No.</p><p className="font-mono font-semibold">{selectedStudent.admissionNumber}</p></div>
                 <div><p className="text-[12px] text-slate-500">Class</p><p className="font-medium">Grade {selectedStudent.grade} {selectedStudent.stream}</p></div>
+                <div><p className="text-[12px] text-slate-500">Class teacher</p><p className="font-medium">{state.streams.find((c) => c.grade === current.grade && c.stream === current.stream)?.classTeacherName || 'Not assigned'}</p></div>
                 <div><p className="text-[12px] text-slate-500">Guardian</p><p className="font-medium">{g?.name ?? '—'}</p><p className="font-mono text-[12px] text-slate-500">{g?.phone}</p></div>
                 <div><p className="text-[12px] text-slate-500">Transport</p><p className="font-medium">{rt?.name ?? 'Self drop-off'}</p></div>
                 {role !== 'Teacher' && (

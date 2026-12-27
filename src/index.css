@@ -46,3 +46,30 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* A page showing a .print-sheet prints that sheet alone, sideways. */
+@page sheet {
+  size: A4 landscape;
+  margin: 10mm;
+}
+
+@media print {
+  .print-sheet {
+    page: sheet;
+    border: 0;
+    padding: 0;
+    overflow: visible;
+  }
+
+  #root:has(.print-sheet) *:not(:has(.print-sheet)):not(.print-sheet):not(.print-sheet *) {
+    display: none !important;
+  }
+
+  #root:has(.print-sheet) *:has(.print-sheet) {
+    display: block;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    max-width: none;
+  }
+}

@@ -16,6 +16,8 @@ use tower::ServiceExt;
 const PASSWORD: &str = "correct horse battery";
 const MONDAY: &str = "2026-12-28";
 const TUESDAY: &str = "2026-12-29";
+/// Held by tests that set the class teacher of Grade 5 Blue, so they take turns.
+static CLASS_TEACHER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn unique() -> u64 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -79,6 +81,7 @@ struct School {
     admin: String,
     teacher: String,
     teacher_id: String,
+    subject: String,
     lesson: String,
 }
 
@@ -89,17 +92,21 @@ async fn school(date: &str) -> School {
     let admin = sign_in(&app, &db, &format!("admin{n}@test.local"), "Admin").await;
     let email = format!("teacher{n}@test.local");
     let teacher = json!({ "name": "Science Teacher", "roleTitle": "Teacher", "staffNumber": format!("S{n}"),
-        "email": email, "assignedClasses": [] });
+        "email": email });
     let (status, body, _) = send(&app, "POST", "/api/teachers", &admin, teacher).await;
     assert_eq!(status, 201);
     let teacher_id = body["id"].as_str().unwrap().to_owned();
+
+    let subject = format!("Science {n}");
+    let body = json!({ "subject": subject, "teacherId": teacher_id });
+    assert_eq!(send(&app, "PUT", "/api/streams/g5-blue/subjects", &admin, body).await.0, 204);
 
     // Tests share one database, so look for a free time for the class.
     let mut lesson = String::new();
     for minute in 0..1440 {
         let at = (n + minute) % 1440;
         let body = json!({ "day": "Monday", "period": format!("{:02}:{:02}", at / 60, at % 60),
-            "subject": "Science", "teacherId": teacher_id, "grade": 5, "stream": "Blue" });
+            "subject": subject, "grade": 5, "stream": "Blue" });
         let (status, body, _) = send(&app, "POST", "/api/timetable", &admin, body).await;
         if status == 201 {
             lesson = body["id"].as_str().unwrap().to_owned();
@@ -107,7 +114,7 @@ async fn school(date: &str) -> School {
         }
     }
     let teacher = sign_in(&app, &db, &email, "Teacher").await;
-    School { app, db, admin, teacher, teacher_id, lesson }
+    School { app, db, admin, teacher, teacher_id, subject, lesson }
 }
 
 impl School {
@@ -158,6 +165,10 @@ async fn a_teacher_sees_their_class_without_fees_or_other_classes() {
     let pupil = find(&seen["students"], "id", &mine).unwrap();
     assert_eq!(pupil["feeBalanceKES"], 0);
     assert!(find(&seen["students"], "id", &other).is_none());
+    // Teaching a class is not being in charge of it.
+    assert_eq!(pupil["disciplineNote"], "");
+    assert_ne!(pupil["healthNote"], "");
+    assert_eq!(seen["guardians"], json!([]));
     assert_eq!(seen["teachers"].as_array().unwrap().len(), 1);
     assert_eq!(seen["timetable"].as_array().unwrap().len(), 1);
     assert_eq!(seen["auditLogs"], json!([]));
@@ -173,7 +184,7 @@ async fn unticked_pupils_are_absent_and_a_lesson_is_registered_once() {
     assert_eq!(status, 201, "{body}");
     let seen = s.get(&s.teacher).await;
     let register = find(&seen["registerSubmissions"], "id", body["id"].as_str().unwrap()).unwrap();
-    assert_eq!(register["subject"], "Science");
+    assert_eq!(register["subject"], s.subject.as_str());
     assert_eq!(find(&register["entries"], "studentId", &here).unwrap()["status"], "Present");
     assert_eq!(find(&register["entries"], "studentId", &away).unwrap()["status"], "Absent");
     assert_eq!(s.register(&s.teacher, &[&here]).await.0, 409);
@@ -230,6 +241,8 @@ async fn only_the_right_roles_change_records() {
             ("POST", "/api/guardians".to_owned(), json!({})),
             ("POST", "/api/teachers".to_owned(), json!({})),
             ("POST", "/api/timetable".to_owned(), json!({})),
+            ("PUT", "/api/streams/g5-blue/class-teacher".to_owned(), json!({})),
+            ("PUT", "/api/streams/g5-blue/subjects".to_owned(), json!({})),
         ] {
             assert_eq!(send(&s.app, method, &uri, cookie, body).await.0, 403, "{method} {uri}");
         }
@@ -254,4 +267,87 @@ async fn a_full_grade_needs_a_decision() {
     forced["forcedStream"] = json!("Yellow");
     let (status, placed, _) = send(&s.app, "POST", "/api/students", &s.admin, forced).await;
     assert_eq!((status, placed["stream"].as_str()), (201, Some("Yellow")));
+}
+
+#[tokio::test]
+async fn a_class_teacher_follows_the_whole_class_and_leads_only_one() {
+    let _turn = CLASS_TEACHER.lock().await;
+    let s = school(MONDAY).await;
+    // A teacher with no lessons at all, put in charge of the class.
+    let n = unique();
+    let email = format!("head{n}@test.local");
+    let body = json!({ "name": "Class Head", "roleTitle": "Teacher", "staffNumber": format!("H{n}"), "email": email });
+    let head = send(&s.app, "POST", "/api/teachers", &s.admin, body).await.1["id"].as_str().unwrap().to_owned();
+    let cookie = sign_in(&s.app, &s.db, &email, "Teacher").await;
+    let pupil = s.pupil().await;
+    assert_eq!(s.get(&cookie).await["students"], json!([]));
+
+    let lead = json!({ "teacherId": head });
+    assert_eq!(send(&s.app, "PUT", "/api/streams/g5-blue/class-teacher", &s.admin, lead.clone()).await.0, 204);
+    let seen = s.get(&cookie).await;
+    assert_eq!(find(&seen["students"], "id", &pupil).unwrap()["disciplineNote"], "Good standing");
+    let lesson = find(&seen["timetable"], "id", &s.lesson).unwrap();
+    assert_eq!(lesson["teacherName"], "Science Teacher");
+    assert!(find(&seen["classSubjects"], "subject", &s.subject).is_some());
+    // Being in charge does not make another teacher's lesson theirs to register.
+    assert_eq!(s.register(&cookie, &[&pupil]).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", "/api/streams/g5-yellow/class-teacher", &s.admin, lead).await.0, 409);
+    let nobody = json!({ "teacherId": "" });
+    assert_eq!(send(&s.app, "PUT", "/api/streams/g5-blue/class-teacher", &s.admin, nobody).await.0, 204);
+    assert_eq!(s.get(&cookie).await["students"], json!([]));
+}
+
+#[tokio::test]
+async fn a_lesson_follows_the_subject_teacher() {
+    let s = school(MONDAY).await;
+    let n = unique();
+    let body = json!({ "name": "New Science", "roleTitle": "Teacher", "staffNumber": format!("N{n}") });
+    let other = send(&s.app, "POST", "/api/teachers", &s.admin, body).await.1["id"].as_str().unwrap().to_owned();
+    let subjects = "/api/streams/g5-blue/subjects";
+
+    // Not removable while it has lessons, and matched whatever the capitals.
+    let remove = json!({ "subject": s.subject, "teacherId": "" });
+    assert_eq!(send(&s.app, "PUT", subjects, &s.admin, remove).await.0, 409);
+    let swap = json!({ "subject": s.subject.to_uppercase(), "teacherId": other });
+    assert_eq!(send(&s.app, "PUT", subjects, &s.admin, swap).await.0, 204);
+    let seen = s.get(&s.admin).await;
+    assert_eq!(find(&seen["timetable"], "id", &s.lesson).unwrap()["teacherId"], other.as_str());
+    assert_eq!(find(&seen["classSubjects"], "subject", &s.subject).unwrap()["teacherId"], other.as_str());
+
+    let unknown = json!({ "day": "Friday", "period": "08:00", "subject": format!("None {n}"), "grade": 5, "stream": "Blue" });
+    assert_eq!(send(&s.app, "POST", "/api/timetable", &s.admin, unknown).await.0, 400);
+}
+
+#[tokio::test]
+async fn register_notes_reach_the_class_teacher_and_nobody_outside_the_staff() {
+    let _turn = CLASS_TEACHER.lock().await;
+    let s = school(MONDAY).await;
+    let n = unique();
+    let email = format!("form{n}@test.local");
+    let body = json!({ "name": "Form Teacher", "roleTitle": "Teacher", "staffNumber": format!("F{n}"), "email": email });
+    let head = send(&s.app, "POST", "/api/teachers", &s.admin, body).await.1["id"].as_str().unwrap().to_owned();
+    // Tests share the classes, so free this one before and after.
+    let lead = "/api/streams/g5-blue/class-teacher";
+    sqlx::query("UPDATE streams SET class_teacher_id = NULL WHERE id = 'g5-blue'").execute(&s.db).await.unwrap();
+    assert_eq!(send(&s.app, "PUT", lead, &s.admin, json!({ "teacherId": head })).await.0, 204);
+    let pupil = s.pupil().await;
+    let phone = format!("+2547{:08}", n % 100_000_000);
+    let parent = json!({ "name": "A Parent", "relationship": "Father", "phone": phone, "studentIds": [pupil] });
+    assert_eq!(send(&s.app, "POST", "/api/guardians", &s.admin, parent).await.0, 201);
+
+    let body = json!({ "lessonId": s.lesson, "present": [pupil], "late": [], "note": "Forgot homework." });
+    let (status, made, _) = send(&s.app, "POST", "/api/registers", &s.teacher, body).await;
+    assert_eq!(status, 201, "{made}");
+    let id = made["id"].as_str().unwrap();
+
+    let cookie = sign_in(&s.app, &s.db, &email, "Teacher").await;
+    let seen = s.get(&cookie).await;
+    assert_eq!(find(&seen["registerSubmissions"], "id", id).unwrap()["note"], "Forgot homework.");
+    assert!(find(&seen["guardians"], "phone", &phone).is_some());
+    let parent = sign_in(&s.app, &s.db, &phone, "Parent").await;
+    assert!(!s.get(&parent).await.to_string().contains("Forgot homework."));
+
+    // Once no longer in charge, another teacher's register is not theirs to see.
+    assert_eq!(send(&s.app, "PUT", lead, &s.admin, json!({ "teacherId": "" })).await.0, 204);
+    assert!(find(&s.get(&cookie).await["registerSubmissions"], "id", id).is_none());
 }

@@ -145,28 +145,27 @@ export const RegistrationModule: React.FC = () => {
 
   // --- TAB 3: TEACHER CLASS REGISTER ---
   const allowedClasses = useMemo(() => {
-    if (role === 'Admin') {
-      return state.streams.map((s) => ({ grade: s.grade, stream: s.stream }));
-    }
-    return [...(activeTeacher?.assignedClasses ?? []), ...state.timetable.filter((l) => l.teacherId === activeTeacher?.id)];
-  }, [role, state.streams, state.timetable, activeTeacher]);
+    return state.streams.filter((s) => canAccessClass(s.grade, s.stream));
+  }, [state.streams, canAccessClass]);
 
   // History editing (same-day teacher edit OR admin-only correction with reason)
   const [editingSub, setEditingSub] = useState<RegisterSubmission | null>(null);
   const [editEntries, setEditEntries] = useState<RegisterEntry[]>([]);
   const [correctionReason, setCorrectionReason] = useState('');
   const [editError, setEditError] = useState('');
+  const [editNote, setEditNote] = useState('');
 
   const openEditSubmission = (sub: RegisterSubmission) => {
     setEditingSub(sub);
     setEditEntries(sub.entries.map((e) => ({ ...e })));
     setCorrectionReason('');
+    setEditNote(sub.note);
     setEditError('');
   };
 
   const saveEditSubmission = async () => {
     if (!editingSub) return;
-    const res = await changeRegister(editingSub.id, editEntries, correctionReason);
+    const res = await changeRegister(editingSub.id, editEntries, correctionReason, editNote);
     if (!res.ok) {
       setEditError(res.error ?? 'Could not save.');
       return;
@@ -247,7 +246,7 @@ export const RegistrationModule: React.FC = () => {
         title="Class Registration"
         subtitle={
           role === 'Teacher'
-            ? `Assigned classes for ${activeTeacher?.name ?? 'Teacher'}`
+            ? `Classes taught by ${activeTeacher?.name ?? 'Teacher'}`
             : 'Admissions, strict class records, lesson register, and KEMIS tracking'
         }
         domain="registration"
@@ -582,6 +581,7 @@ export const RegistrationModule: React.FC = () => {
                         <p className="mt-1 text-[13px] text-slate-600 font-mono tabular-nums">
                           {sub.teacherName} · {formatTimeEAT(sub.submittedAt)} · P:{present} A:{absent} L:{late}
                         </p>
+                        {sub.note && <p className="mt-1 text-[13px] text-slate-700">Note: {sub.note}</p>}
                         {sub.corrections.length > 0 && (
                           <p className="mt-1 text-[12px] text-[#1B3A61]">
                             Last admin correction: {sub.corrections[0].reason} ({sub.corrections[0].correctedBy})
@@ -615,6 +615,9 @@ export const RegistrationModule: React.FC = () => {
           >
             {editingSub && (
               <div className="space-y-4">
+                <Field label="Note for the class teacher">
+                  <textarea rows={2} maxLength={500} value={editNote} onChange={(e) => setEditNote(e.target.value)} className={inputClass} />
+                </Field>
                 {editingSub.date !== today && (
                   <Field label="Reason for previous-day correction (required)">
                     <textarea

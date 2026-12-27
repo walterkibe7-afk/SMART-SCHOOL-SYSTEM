@@ -27,7 +27,7 @@ Rules:
 ## Tables
 
 - **Access:** `users`, `audit_log`, `outbox` (sessions live in Redis)
-- **People:** `students`, `guardians`, `student_guardians`, `teachers`, `teacher_classes`, `kemis_records`
+- **People:** `students`, `guardians`, `student_guardians`, `teachers`, `class_subjects`, `kemis_records`
 - **Classes:** `streams`, `enrolments` (per year and term), `registers`, `register_entries`, `register_corrections`, `timetable_slots`, `leave_requests`
 - **Money:** `fee_structures`, `invoices`, `payments`, `payment_allocations`, `expenses`, `approvals`
 - **Exams:** `exams`, `exam_marks`
@@ -47,7 +47,7 @@ Rules:
 The server checks these on every request. The browser checks stay only for convenience.
 
 - What each of the 11 roles can read and change (`ROLE_ROUTES` only hides screens).
-- Parents see only their own children. Teachers see only their assigned classes.
+- Parents see only their own children. Teachers see only the class they are in charge of and the classes they teach.
 - Health and discipline notes are limited to named roles.
 - Admission: stream capacity and admission numbers, safe when two people admit at once.
 - Registers: teachers edit on the same day only; later corrections are Admin only, with a reason.

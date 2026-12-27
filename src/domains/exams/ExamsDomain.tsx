@@ -19,13 +19,14 @@ import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'marks' | 'calendar' | 'report';
 
+// Used until subject teachers are assigned on the Teachers screen
 const SUBJECTS = ['Mathematics', 'English', 'Kiswahili', 'Science & Tech', 'Social Studies'];
 
 export const ExamsDomain: React.FC = () => {
-  const { state, role, canAccessClass, addRecord, updateExamMark } = useSchool();
+  const { state, role, activeTeacherId, canAccessClass, addRecord, updateExamMark } = useSchool();
   const [tab, setTab] = useState<Tab>('marks');
   const [system, setSystem] = useState<GradingSystem>('CBC');
-  const [selectedSubject, setSelectedSubject] = useState('English');
+  const [selectedSubject, setSelectedSubject] = useState('');
   const [selectedClass, setSelectedClass] = useState('');
   const [reportStudentId, setReportStudentId] = useState('');
 
@@ -33,6 +34,23 @@ export const ExamsDomain: React.FC = () => {
   const classKeys = classes.map((c) => `${c.grade}-${c.stream}`);
   const classKey = classKeys.includes(selectedClass) ? selectedClass : classKeys[0] ?? '';
   const pupils = state.students.filter((s) => s.status === 'Active' && canAccessClass(s.grade, s.stream));
+
+  // The subjects taught in the class, plus any that already have marks
+  const taught = state.classSubjects.filter((x) => `${x.grade}-${x.stream}` === classKey);
+  const inClass = new Set(pupils.filter((s) => `${s.grade}-${s.stream}` === classKey).map((s) => s.id));
+  const leadsClass = classes.some((c) => `${c.grade}-${c.stream}` === classKey && c.classTeacherId === activeTeacherId);
+  const names = [
+    ...taught.map((x) => x.subject),
+    ...(role !== 'Teacher' || leadsClass
+      ? state.examMarks.filter((m) => inClass.has(m.studentId)).map((m) => m.subject)
+      : []),
+  ];
+  const subjects = names.length > 0 || role === 'Teacher' ? [...new Set(names)] : SUBJECTS;
+  const subject = subjects.includes(selectedSubject) ? selectedSubject : subjects[0] ?? '';
+  const subjectTeacher = taught.find((x) => x.subject === subject);
+  // A teacher enters marks only for what they teach; a class teacher can look at the rest
+  const canEnter = role !== 'Teacher' || subjectTeacher?.teacherId === activeTeacherId;
+  const allSubjects = [...new Set(state.classSubjects.map((x) => x.subject))].sort();
 
   // One row per pupil in the class, whether or not a mark has been entered yet
   const classMarks = pupils
@@ -42,12 +60,13 @@ export const ExamsDomain: React.FC = () => {
       studentId: s.id,
       admissionNumber: s.admissionNumber,
       studentName: s.name,
-      subject: selectedSubject,
-      score: state.examMarks.find((m) => m.studentId === s.id && m.subject === selectedSubject)?.score ?? null,
+      subject,
+      score: state.examMarks.find((m) => m.studentId === s.id && m.subject === subject)?.score ?? null,
     }));
   const missingCount = classMarks.filter((m) => m.score === null).length;
 
   const reportStudent = pupils.find((s) => s.id === reportStudentId) ?? pupils[0];
+  const reportClass = state.streams.find((s) => s.grade === reportStudent?.grade && s.stream === reportStudent?.stream);
   const reportMarks = useMemo(
     () => state.examMarks.filter((m) => m.studentId === reportStudent?.id),
     [state.examMarks, reportStudent?.id],
@@ -69,7 +88,7 @@ export const ExamsDomain: React.FC = () => {
               title="Schedule exam"
               fields={[
                 { name: 'name', label: 'Exam name' },
-                { name: 'subject', label: 'Subject', type: 'select', options: toOptions(SUBJECTS) },
+                { name: 'subject', label: 'Subject', type: 'select', options: toOptions(allSubjects.length > 0 ? allSubjects : SUBJECTS) },
                 { name: 'grade', label: 'Grade', type: 'select', options: toOptions([1, 2, 3, 4, 5, 6]) },
                 { name: 'date', label: 'Date', type: 'date' },
                 { name: 'time', label: 'Time', type: 'time' },
@@ -130,13 +149,20 @@ export const ExamsDomain: React.FC = () => {
               ))}
             </select>
             <select
-              value={selectedSubject}
+              aria-label="Subject"
+              value={subject}
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-52"
             >
-              {SUBJECTS.map((s) => <option key={s} value={s}>{s}</option>)}
+              {subjects.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
+          {subjectTeacher && (
+            <p className="text-[13px] text-slate-600">
+              Subject teacher: {subjectTeacher.teacherName}
+              {!canEnter && '. Only they can enter these marks.'}
+            </p>
+          )}
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
@@ -170,6 +196,7 @@ export const ExamsDomain: React.FC = () => {
                             type="number"
                             min={0}
                             max={100}
+                            disabled={!canEnter}
                             value={mk.score ?? ''}
                             placeholder="Missing"
                             onChange={(e) => {
@@ -281,7 +308,7 @@ export const ExamsDomain: React.FC = () => {
             </table>
 
             <p className="text-[13px] text-slate-600 pt-3 border-t border-slate-200">
-              Class teacher remark: Consistent effort throughout Term 3. Encourage daily reading in English and Kiswahili during the December holiday.
+              Class teacher{reportClass?.classTeacherName ? ` (${reportClass.classTeacherName})` : ''} remark: Consistent effort throughout Term 3. Encourage daily reading in English and Kiswahili during the December holiday.
             </p>
           </div>
         </div>

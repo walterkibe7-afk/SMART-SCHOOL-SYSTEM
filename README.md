@@ -32,6 +32,8 @@ A teacher or parent account shows the records of the teacher or guardian with th
 
 For testing on your own machine, `-DevAccounts` creates one account per role (such as `teacher@dev.test`; the parent is `+254700000000`). Their shared password is `DEV_ACCOUNT_PASSWORD` in `.env`.
 
+If the database holds made-up teachers (their email ends in `@example.com`), `-TeacherAccounts` gives each a login with that email and a password of its own, listed in `test-accounts.csv` (not committed). Running it again replaces those passwords.
+
 Add `-Test` to run the Rust tests, which use temporary PostgreSQL and Redis containers. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
 
 The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). Accounts are in the database; the school records are not yet.
@@ -60,7 +62,8 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 - **Registrar Admissions**: Name + grade + passed interview confirmation. Displays stream capacities and auto-assigns the stream with fewer active students. A full grade shows the **"No spots"** overflow decision.
 - **Strict Class Records**: Uses `toClassRecord()` to expose **only** admission number, name, grade and stream, year and term, and status (`Active`, `Transferred out`, `Withdrawn`).
-- **Teacher Class Register**: Teachers only see their assigned classes. Same-day edits are allowed; earlier registers are locked to Admin and require a written correction reason.
+- **Class and subject teachers**: Each class has one class teacher, who sees its pupils, timetable, registers, lesson notes and parents' contacts, and their discipline notes. Each subject in a class has one subject teacher, who takes its registers and enters its marks. An Admin sets both under **Teachers → Classes**.
+- **Teacher Class Register**: Teachers work from **My Portal** (lessons, class lists, registers, their class, timetable and leave) and **Exams**. Same-day edits are allowed; earlier registers are locked to Admin and require a written correction reason.
 - **KEMIS Tab (Registrar & Admin only)**: Tracks UPI, KEMIS status (`Not registered`, `Registered`, `Needs fixing`), date registered, notes, and a missing-UPI checklist.
 
 ## What Is Mocked (No Backend / No External API Calls)

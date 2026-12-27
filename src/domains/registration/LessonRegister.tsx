@@ -1,36 +1,48 @@
 // Take a register from the timetable: open today's lesson, tick who is in the room.
 import React, { useState } from 'react';
 import { formatDateDDMMYYYY, useSchool } from '../../data/schoolData';
-import { Button, StatusLabel } from '../../components/ui';
+import { Button, StatusLabel, inputClass } from '../../components/ui';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const LessonRegister: React.FC = () => {
   const { state, role, today, activeTeacherId, submitClassRegister } = useSchool();
+  const { changeRegister } = useSchool();
   const day = DAYS[new Date(`${today}T12:00:00Z`).getUTCDay()];
-  const lessons = state.timetable.filter((l) => l.day === day);
+  const lessons = state.timetable.filter(
+    (l) => l.day === day && (role !== 'Teacher' || l.teacherId === activeTeacherId),
+  );
 
   const [openId, setOpenId] = useState('');
   const [present, setPresent] = useState<string[]>([]);
   const [late, setLate] = useState<string[]>([]);
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const lesson = lessons.find((l) => l.id === openId);
   const taken = (l: (typeof lessons)[number]) =>
-    state.registerSubmissions.some(
+    state.registerSubmissions.find(
       (r) => r.date === today && r.period === l.period && r.grade === l.grade && r.stream === l.stream,
     );
+  const saved = lesson && taken(lesson);
+  // Once taken, only the pupils on the register can be changed.
   const pupils = lesson
     ? state.students
-        .filter((s) => s.grade === lesson.grade && s.stream === lesson.stream && s.status === 'Active')
+        .filter((s) => saved
+          ? saved.entries.some((e) => e.studentId === s.id)
+          : s.grade === lesson.grade && s.stream === lesson.stream && s.status === 'Active')
         .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber))
     : [];
 
   const open = (id: string) => {
+    const found = lessons.find((l) => l.id === id);
+    const before = found && taken(found);
+    const marked = (mark: string) => before?.entries.filter((e) => e.status === mark).map((e) => e.studentId) ?? [];
     setOpenId(id);
-    setPresent([]);
-    setLate([]);
+    setPresent(marked('Present'));
+    setLate(marked('Late'));
+    setNote(before?.note ?? '');
     setMessage(null);
   };
 
@@ -45,11 +57,16 @@ export const LessonRegister: React.FC = () => {
     const absent = pupils.length - present.length - late.length;
     if (absent === pupils.length && !window.confirm('Nobody is ticked. Record the whole class as absent?')) return;
     setBusy(true);
-    const res = await submitClassRegister(lesson.id, present, late);
+    const res = saved
+      ? await changeRegister(saved.id, saved.entries.map((e) => ({
+          ...e,
+          status: present.includes(e.studentId) ? 'Present' : late.includes(e.studentId) ? 'Late' : 'Absent',
+        })), '', note)
+      : await submitClassRegister(lesson.id, present, late, note);
     setBusy(false);
     if (res.ok) {
       setOpenId('');
-      setMessage({ ok: true, text: `Register submitted: ${lesson.subject}, Grade ${lesson.grade} ${lesson.stream}.` });
+      setMessage({ ok: true, text: `Register ${saved ? 'updated' : 'submitted'}: ${lesson.subject}, Grade ${lesson.grade} ${lesson.stream}.` });
     } else {
       setMessage({ ok: false, text: res.error ?? 'Could not submit.' });
     }
@@ -86,7 +103,12 @@ export const LessonRegister: React.FC = () => {
               {l.subject} · Grade {l.grade} {l.stream}
             </p>
             {taken(l) ? (
-              <StatusLabel severity="green">Register taken</StatusLabel>
+              <div className="flex items-center gap-3">
+                <StatusLabel severity="green">Register taken</StatusLabel>
+                {(role === 'Admin' || taken(l)!.teacherId === activeTeacherId) && (
+                  <Button size="sm" variant={l.id === openId ? 'primary' : 'secondary'} onClick={() => open(l.id)}>Edit</Button>
+                )}
+              </div>
             ) : (
               <Button size="sm" variant={l.id === openId ? 'primary' : 'secondary'} onClick={() => open(l.id)}>
                 Take register
@@ -96,7 +118,7 @@ export const LessonRegister: React.FC = () => {
         ))}
       </div>
 
-      {lesson && !taken(lesson) && (
+      {lesson && (
         <div className="border-t border-slate-200 pt-4 space-y-3">
           <p className="text-sm text-slate-600">
             Tick each pupil who is in the room. Anyone left unticked is recorded absent.
@@ -127,11 +149,15 @@ export const LessonRegister: React.FC = () => {
               </div>
             ))}
           </div>
+          <label className="block">
+            <span className="text-[13px] font-medium text-slate-700">Note for the class teacher (optional)</span>
+            <textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={inputClass} />
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-[13px] font-mono text-slate-600">
               Present {present.length} · Late {late.length} · Absent {pupils.length - present.length - late.length}
             </p>
-            <Button onClick={() => void submit()} disabled={busy || pupils.length === 0}>Submit register</Button>
+            <Button onClick={() => void submit()} disabled={busy || pupils.length === 0}>{saved ? 'Save changes' : 'Submit register'}</Button>
           </div>
         </div>
       )}

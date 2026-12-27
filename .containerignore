@@ -3,4 +3,6 @@ dist
 logs
 backend
 .env*
+test-accounts.csv
 .git
+backups

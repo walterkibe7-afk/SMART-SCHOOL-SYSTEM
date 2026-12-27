@@ -269,7 +269,6 @@ pub async fn add_teacher(
     let name = required(&body, "name", 100)?;
     let (phone, email) = contacts(&body)?;
     let subjects = strings(&body["subjects"]);
-    let mut tx = state.db.begin().await?;
     let (id,): (String,) = sqlx::query_as(
         "INSERT INTO teachers (staff_number, name, role_title, phone, email, tsc_number, subjects)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text",
@@ -281,21 +280,115 @@ pub async fn add_teacher(
     .bind(email)
     .bind(optional(&body, "tscNumber", 40)?)
     .bind(subjects)
-    .fetch_one(&mut *tx)
+    .fetch_one(&state.db)
     .await
     .map_err(|e| refused(e, "A teacher with that staff number already exists."))?;
-    for class in body["assignedClasses"].as_array().into_iter().flatten() {
-        sqlx::query("INSERT INTO teacher_classes VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING")
-            .bind(&id)
-            .bind(class["grade"].as_i64().unwrap_or(0) as i32)
-            .bind(class["stream"].as_str().unwrap_or(""))
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| refused(e, ""))?;
-    }
-    tx.commit().await?;
     record(&state, &user, "Teachers", "Teacher Added", &name).await?;
     created(json!({ "id": id }))
+}
+
+/// The grade and stream behind a class id such as `g5-blue`.
+async fn class(db: &sqlx::PgPool, id: &str) -> Result<(i32, String)> {
+    let found: Option<(i32, String)> =
+        sqlx::query_as("SELECT grade, stream FROM streams WHERE id = $1").bind(id).fetch_optional(db).await?;
+    match found {
+        Some(class) => Ok(class),
+        None => reject(StatusCode::NOT_FOUND, "No such class."),
+    }
+}
+
+async fn teacher_name(db: &sqlx::PgPool, id: &str) -> Result<String> {
+    let found: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM teachers WHERE id::text = $1").bind(id).fetch_optional(db).await?;
+    match found {
+        Some((name,)) => Ok(name),
+        None => reject(StatusCode::NOT_FOUND, "No such teacher."),
+    }
+}
+
+/// Puts a teacher in charge of a class. An empty teacher leaves the class without one.
+pub async fn set_class_teacher(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Done {
+    allow(&user, &["Admin"])?;
+    let (grade, stream) = class(&state.db, &id).await?;
+    let teacher = optional(&body, "teacherId", 40)?;
+    let name = if teacher.is_empty() { "nobody".to_owned() } else { teacher_name(&state.db, &teacher).await? };
+    sqlx::query("UPDATE streams SET class_teacher_id = nullif($2, '')::uuid WHERE id = $1")
+        .bind(&id)
+        .bind(&teacher)
+        .execute(&state.db)
+        .await
+        .map_err(|e| refused(e, "That teacher is already the class teacher of another class."))?;
+    let detail = format!("Grade {grade} {stream}: {name}");
+    record(&state, &user, "Teachers", "Class Teacher Set", &detail).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Sets who teaches a subject in a class, and hands them its lessons on the timetable.
+/// An empty teacher removes the subject, which is refused while it still has lessons.
+pub async fn set_subject_teacher(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Done {
+    allow(&user, &["Admin"])?;
+    let (grade, stream) = class(&state.db, &id).await?;
+    let subject = required(&body, "subject", 60)?;
+    let teacher = optional(&body, "teacherId", 40)?;
+    let mut tx = state.db.begin().await?;
+    let name = if teacher.is_empty() {
+        let (lessons,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM timetable WHERE grade = $1 AND stream = $2 AND lower(subject) = lower($3)",
+        )
+        .bind(grade)
+        .bind(&stream)
+        .bind(&subject)
+        .fetch_one(&mut *tx)
+        .await?;
+        if lessons > 0 {
+            return reject(StatusCode::CONFLICT, "This subject still has lessons on the timetable. Choose another teacher instead.");
+        }
+        sqlx::query("DELETE FROM class_subjects WHERE grade = $1 AND stream = $2 AND lower(subject) = lower($3)")
+            .bind(grade)
+            .bind(&stream)
+            .bind(&subject)
+            .execute(&mut *tx)
+            .await?;
+        "removed".to_owned()
+    } else {
+        let name = teacher_name(&state.db, &teacher).await?;
+        sqlx::query(
+            "INSERT INTO class_subjects (grade, stream, subject, teacher_id) VALUES ($1, $2, $3, $4::uuid)
+             ON CONFLICT (grade, stream, lower(subject)) DO UPDATE SET teacher_id = excluded.teacher_id",
+        )
+        .bind(grade)
+        .bind(&stream)
+        .bind(&subject)
+        .bind(&teacher)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE timetable SET teacher_id = $4::uuid
+             WHERE grade = $1 AND stream = $2 AND lower(subject) = lower($3)",
+        )
+        .bind(grade)
+        .bind(&stream)
+        .bind(&subject)
+        .bind(&teacher)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| refused(e, "That teacher already has another lesson at one of this subject's times."))?;
+        name
+    };
+    tx.commit().await?;
+    let detail = format!("{subject}, Grade {grade} {stream}: {name}");
+    record(&state, &user, "Teachers", "Subject Teacher Set", &detail).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn set_attendance(
@@ -330,20 +423,24 @@ pub async fn add_lesson(
         return reject(StatusCode::BAD_REQUEST, "Enter a start time such as 08:00.");
     }
     let subject = required(&body, "subject", 60)?;
-    let (id,): (String,) = sqlx::query_as(
+    // The teacher is whoever teaches this subject in this class, never a separate choice.
+    let found: Option<(String,)> = sqlx::query_as(
         "INSERT INTO timetable (day, period, subject, teacher_id, grade, stream, room)
-         SELECT $1, $2, $3, t.id, $5, $6, $7 FROM teachers t WHERE t.id::text = $4 RETURNING id::text",
+         SELECT $1, $2, c.subject, c.teacher_id, c.grade, c.stream, $6 FROM class_subjects c
+         WHERE c.grade = $4 AND c.stream = $5 AND lower(c.subject) = lower($3) RETURNING id::text",
     )
     .bind(&day)
     .bind(&period)
     .bind(&subject)
-    .bind(required(&body, "teacherId", 40)?)
     .bind(body["grade"].as_i64().unwrap_or(0) as i32)
     .bind(required(&body, "stream", 20)?)
     .bind(optional(&body, "room", 60)?)
-    .fetch_one(&state.db)
+    .fetch_optional(&state.db)
     .await
     .map_err(|e| refused(e, "That teacher or class already has a lesson then."))?;
+    let Some((id,)) = found else {
+        return reject(StatusCode::BAD_REQUEST, "Choose who teaches this subject in this class first.");
+    };
     record(&state, &user, "Teachers", "Lesson Added", &format!("{subject} {day} {period}")).await?;
     created(json!({ "id": id }))
 }
