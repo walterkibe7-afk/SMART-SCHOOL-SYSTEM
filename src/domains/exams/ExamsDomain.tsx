@@ -15,30 +15,39 @@ import {
   StatCard,
   StatusLabel,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'marks' | 'calendar' | 'report';
 
 const SUBJECTS = ['Mathematics', 'English', 'Kiswahili', 'Science & Tech', 'Social Studies'];
 
 export const ExamsDomain: React.FC = () => {
-  const { state, updateExamMark } = useSchool();
+  const { state, role, canAccessClass, addRecord, updateExamMark } = useSchool();
   const [tab, setTab] = useState<Tab>('marks');
   const [system, setSystem] = useState<GradingSystem>('CBC');
   const [selectedSubject, setSelectedSubject] = useState('English');
-  const [selectedClass, setSelectedClass] = useState('4-Yellow');
+  const [selectedClass, setSelectedClass] = useState('');
   const [reportStudentId, setReportStudentId] = useState('');
 
-  const missingCount = state.examMarks.filter((m) => m.score === null).length;
+  const classes = state.streams.filter((s) => canAccessClass(s.grade, s.stream));
+  const classKeys = classes.map((c) => `${c.grade}-${c.stream}`);
+  const classKey = classKeys.includes(selectedClass) ? selectedClass : classKeys[0] ?? '';
+  const pupils = state.students.filter((s) => s.status === 'Active' && canAccessClass(s.grade, s.stream));
 
-  const classMarks = useMemo(() => {
-    const [gStr, st] = selectedClass.split('-');
-    const g = Number(gStr);
-    return state.examMarks.filter(
-      (m) => m.grade === g && m.stream === st && m.subject === selectedSubject,
-    );
-  }, [state.examMarks, selectedClass, selectedSubject]);
+  // One row per pupil in the class, whether or not a mark has been entered yet
+  const classMarks = pupils
+    .filter((s) => `${s.grade}-${s.stream}` === classKey)
+    .map((s) => ({
+      id: s.id,
+      studentId: s.id,
+      admissionNumber: s.admissionNumber,
+      studentName: s.name,
+      subject: selectedSubject,
+      score: state.examMarks.find((m) => m.studentId === s.id && m.subject === selectedSubject)?.score ?? null,
+    }));
+  const missingCount = classMarks.filter((m) => m.score === null).length;
 
-  const reportStudent = state.students.find((s) => s.id === reportStudentId) ?? state.students[0];
+  const reportStudent = pupils.find((s) => s.id === reportStudentId) ?? pupils[0];
   const reportMarks = useMemo(
     () => state.examMarks.filter((m) => m.studentId === reportStudent?.id),
     [state.examMarks, reportStudent?.id],
@@ -53,6 +62,27 @@ export const ExamsDomain: React.FC = () => {
         subtitle="Assessment calendar, marks entry, CBC / 8-4-4 switch, and report card preview"
         domain="exams"
         action={
+          <>
+          {role !== 'Teacher' && (
+            <RecordForm
+              button="Schedule exam"
+              title="Schedule exam"
+              fields={[
+                { name: 'name', label: 'Exam name' },
+                { name: 'subject', label: 'Subject', type: 'select', options: toOptions(SUBJECTS) },
+                { name: 'grade', label: 'Grade', type: 'select', options: toOptions([1, 2, 3, 4, 5, 6]) },
+                { name: 'date', label: 'Date', type: 'date' },
+                { name: 'time', label: 'Time', type: 'time' },
+                { name: 'venue', label: 'Venue', optional: true },
+              ]}
+              onSave={(v) =>
+                addRecord('examEvents', {
+                  name: v.name, subject: v.subject, grade: Number(v.grade) as 1, date: v.date,
+                  time: v.time, venue: v.venue, status: 'Scheduled',
+                }, 'Exams', v.name)
+              }
+            />
+          )}
           <div className="inline-flex items-center p-1 bg-slate-200/80 rounded-lg">
             {(['CBC', '844'] as GradingSystem[]).map((sys) => (
               <button
@@ -67,6 +97,7 @@ export const ExamsDomain: React.FC = () => {
               </button>
             ))}
           </div>
+          </>
         }
       />
 
@@ -90,13 +121,13 @@ export const ExamsDomain: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row gap-3">
             <select
-              value={selectedClass}
+              value={classKey}
               onChange={(e) => setSelectedClass(e.target.value)}
               className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-48"
             >
-              <option value="1-Blue">Grade 1 Blue</option>
-              <option value="4-Yellow">Grade 4 Yellow</option>
-              <option value="6-Blue">Grade 6 Blue</option>
+              {classes.map((c) => (
+                <option key={c.id} value={`${c.grade}-${c.stream}`}>Grade {c.grade} {c.stream}</option>
+              ))}
             </select>
             <select
               value={selectedSubject}
@@ -195,14 +226,11 @@ export const ExamsDomain: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <select
-              value={reportStudentId}
+              value={reportStudent.id}
               onChange={(e) => setReportStudentId(e.target.value)}
               className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-72"
             >
-              {state.students
-                .filter((s) => state.examMarks.some((m) => m.studentId === s.id))
-                .slice(0, 30)
-                .map((s) => (
+              {pupils.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.admissionNumber} — {s.name} (G{s.grade} {s.stream})
                   </option>

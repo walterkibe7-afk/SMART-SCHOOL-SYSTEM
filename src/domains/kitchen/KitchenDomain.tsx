@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatDateDDMMYYYY, formatKES, useSchool } from '../../data/schoolData';
+import { formatDateDDMMYYYY, formatKES, getTodayISO, useSchool } from '../../data/schoolData';
 import {
   Button,
   Field,
@@ -10,11 +10,12 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'menu' | 'meals' | 'stock' | 'suppliers';
 
 export const KitchenDomain: React.FC = () => {
-  const { state, logMealCount, adjustKitchenStock } = useSchool();
+  const { state, addRecord, saveMenuDay, logMealCount, adjustKitchenStock } = useSchool();
   const [tab, setTab] = useState<Tab>('menu');
   const [mealOpen, setMealOpen] = useState(false);
   const [planned, setPlanned] = useState('');
@@ -37,7 +38,62 @@ export const KitchenDomain: React.FC = () => {
         title="Kitchen"
         subtitle="Weekly menu, daily meal counts, pantry stock, and suppliers"
         domain="kitchen"
-        action={<Button variant="primary" size="sm" onClick={() => setMealOpen(true)}>Log meal count</Button>}
+        action={
+          <>
+            <RecordForm
+              button="Set menu"
+              title="Set a day's menu"
+              fields={[
+                { name: 'day', label: 'Day', type: 'select', options: toOptions(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) },
+                { name: 'breakTea', label: 'Break tea' },
+                { name: 'lunchMain', label: 'Lunch main' },
+                { name: 'lunchSide', label: 'Lunch side', optional: true },
+                { name: 'fruit', label: 'Fruit', optional: true },
+              ]}
+              onSave={(v) =>
+                saveMenuDay({
+                  day: v.day as 'Monday', breakTea: v.breakTea, lunchMain: v.lunchMain,
+                  lunchSide: v.lunchSide, fruit: v.fruit,
+                })
+              }
+            />
+            <RecordForm
+              button="Add supplier"
+              title="Add supplier"
+              fields={[
+                { name: 'name', label: 'Name' },
+                { name: 'category', label: 'Supplies' },
+                { name: 'phone', label: 'Phone' },
+                { name: 'location', label: 'Location', optional: true },
+                { name: 'paymentTerms', label: 'Payment terms', optional: true },
+              ]}
+              onSave={(v) =>
+                addRecord('suppliers', {
+                  name: v.name, category: v.category, phone: v.phone, location: v.location, paymentTerms: v.paymentTerms,
+                }, 'Kitchen', v.name)
+              }
+            />
+            <RecordForm
+              button="Add stock item"
+              title="Add stock item"
+              fields={[
+                { name: 'name', label: 'Item' },
+                { name: 'unit', label: 'Unit (kg, litres…)' },
+                { name: 'quantity', label: 'Quantity now', type: 'number' },
+                { name: 'reorderLevel', label: 'Reorder at', type: 'number' },
+                { name: 'unitCostKES', label: 'Cost per unit (KES)', type: 'number' },
+                { name: 'supplierId', label: 'Supplier', type: 'select', optional: true, options: state.suppliers.map((s) => ({ value: s.id, label: s.name })) },
+              ]}
+              onSave={(v) =>
+                addRecord('kitchenStock', {
+                  name: v.name, unit: v.unit, quantity: Number(v.quantity), reorderLevel: Number(v.reorderLevel),
+                  unitCostKES: Number(v.unitCostKES), supplierId: v.supplierId, lastRestocked: getTodayISO(),
+                }, 'Kitchen', v.name)
+              }
+            />
+            <Button variant="primary" size="sm" onClick={() => setMealOpen(true)}>Log meal count</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

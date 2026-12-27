@@ -46,8 +46,8 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 ## What Is Mocked (No Backend / No External API Calls)
 
 1. **Persistence & Sync**: State is stored in `localStorage` (`mlimani_ridge_sms_v2`) rather than a remote database. The **Offline** toggle in the top bar simulates offline mode, queuing class registers and SMS messages locally until reconnected.
-2. **Authentication & Roles**: The top-bar role switcher stands in for login/SSO. The Parent Portal is empty until parent accounts exist.
+2. **Authentication & Roles**: The top-bar role switcher stands in for login/SSO. For Teacher and Parent, a second list picks which person is using the app. A teacher reaches only their assigned classes, and a parent sees only the children linked to them. These checks run in the browser only.
 3. **M-Pesa Paybill & STK Push**: Paybill `408210` payments, unmatched queue, and the **STK Push request** button are simulated locally with generated receipt codes—no Safaricom Daraja API calls are made.
 4. **SMS Gateway**: Sending messages logs them locally as `Delivered` (or `Queued offline`) without calling an SMS provider.
 5. **KEMIS Portal**: UPI records and verification notes are stored locally without connecting to the Ministry of Education KEMIS/NEMIS API.
-6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Use **Clear all data** in the sidebar to return to that empty state.
+6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. Use **Clear all data** in the sidebar to return to that empty state.

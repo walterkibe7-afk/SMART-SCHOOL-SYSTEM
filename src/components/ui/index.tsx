@@ -36,7 +36,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, domain,
           </button>
         </div>
       </div>
-      {action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
+      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
     </div>
   );
 };

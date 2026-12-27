@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 // ============================================================================
 // 1. CORE TYPES & ROLES
@@ -233,6 +233,7 @@ export interface ApprovalItem {
   requestedAt: string; // ISO
   status: 'Pending' | 'Approved' | 'Rejected';
   decisionNote?: string;
+  expenseId?: string;
 }
 
 // Teachers
@@ -612,7 +613,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
     '/parent',
   ],
   Registrar: ['/registration', '/students'],
-  Teacher: ['/registration', '/students', '/exams'],
+  Teacher: ['/registration', '/students', '/exams', '/teachers'],
   Bursar: ['/finance'],
   'Exams officer': ['/exams', '/registration'],
   'Transport officer': ['/transport'],
@@ -783,6 +784,10 @@ export interface AdmitStudentResult {
   error?: string;
 }
 
+export type RecordKey =
+  | 'teachers' | 'timetable' | 'guardians' | 'buses' | 'routes' | 'suppliers' | 'kitchenStock'
+  | 'sportsTeams' | 'sportsEquipment' | 'uniformItems' | 'textbooks' | 'libraryBooks' | 'examEvents' | 'notices';
+
 export interface SchoolContextValue {
   state: SchoolState;
   role: UserRole;
@@ -793,8 +798,16 @@ export interface SchoolContextValue {
   syncDomain: (domain: DomainKey) => void;
   syncAll: () => void;
   resetDemoData: () => void;
+  // Who is using the app until real login exists ('' when no such record yet)
   activeTeacherId: string;
+  setActiveTeacherId: (id: string) => void;
   demoParentId: string;
+  setDemoParentId: (id: string) => void;
+  userName: string;
+  canAccessClass: (grade: GradeLevel, stream: StreamName) => boolean;
+  addRecord: <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => void;
+  saveMenuDay: (menu: MenuDay) => void;
+  assignStudent: (studentId: string, patch: { guardianId?: string; transportRouteId?: string | null }) => void;
   // Registration
   admitStudent: (payload: AdmitStudentPayload) => AdmitStudentResult;
   updateStudentStatus: (admissionNumber: string, status: StudentStatus) => void;
@@ -806,7 +819,7 @@ export interface SchoolContextValue {
     lesson: string;
     date: string;
     entries: RegisterEntry[];
-  }) => { ok: boolean; savedOffline: boolean; id: string };
+  }) => { ok: boolean; savedOffline: boolean; id: string; error?: string };
   updateSameDayRegister: (submissionId: string, entries: RegisterEntry[]) => { ok: boolean; error?: string };
   adminCorrectRegister: (submissionId: string, entries: RegisterEntry[], reason: string) => { ok: boolean; error?: string };
   // Finance
@@ -847,15 +860,35 @@ export interface SchoolContextValue {
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
+// Name of the selected teacher or parent, so audit entries and SMS show who acted
+const sessionNames: Partial<Record<UserRole, string>> = {};
+const nameFor = (role: UserRole) => sessionNames[role] ?? ROLE_USER_NAME[role];
+
 function makeAudit(role: UserRole, domain: string, action: string, detail: string): AuditLogEntry {
   return {
     id: `au-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     timestamp: new Date().toISOString(),
-    actor: ROLE_USER_NAME[role],
+    actor: nameFor(role),
     role,
     domain,
     action,
     detail,
+  };
+}
+
+function applyFee(prev: SchoolState, studentId: string, amountKES: number): SchoolState {
+  const student = prev.students.find((s) => s.id === studentId);
+  if (!student) return prev;
+  const paid = student.feePaidKES + amountKES;
+  const balance = Math.max(0, student.termFeeKES - paid);
+  return {
+    ...prev,
+    students: prev.students.map((s) =>
+      s.id === studentId ? { ...s, feePaidKES: paid, feeBalanceKES: balance } : s,
+    ),
+    invoices: prev.invoices.map((inv) =>
+      inv.studentId === studentId ? { ...inv, paidKES: paid, status: balance === 0 ? 'Paid' : 'Partial' } : inv,
+    ),
   };
 }
 
@@ -875,8 +908,102 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [role, setRole] = useState<UserRole>('Admin');
   const [isOffline, setIsOffline] = useState<boolean>(false);
 
-  const activeTeacherId = 't1'; // Mary Akinyi (Grade 1 Blue & Grade 2 Yellow)
-  const demoParentId = 'g-demo'; // Grace Wanjiku Kamau
+  const [teacherChoice, setActiveTeacherId] = useState('');
+  const [parentChoice, setDemoParentId] = useState('');
+  const activeTeacher = state.teachers.find((t) => t.id === teacherChoice) ?? state.teachers[0];
+  const activeParent = state.guardians.find((g) => g.id === parentChoice) ?? state.guardians[0];
+  const activeTeacherId = activeTeacher?.id ?? '';
+  const demoParentId = activeParent?.id ?? '';
+
+  sessionNames.Teacher = activeTeacher ? `${activeTeacher.name} (Teacher)` : 'Teacher';
+  sessionNames.Parent = activeParent?.name ?? 'Parent';
+  const userName = nameFor(role);
+
+  // A teacher only reaches their assigned classes; with no teacher record, none
+  const canAccessClass = useCallback(
+    (grade: GradeLevel, stream: StreamName) =>
+      role !== 'Teacher' ||
+      Boolean(activeTeacher?.assignedClasses.some((c) => c.grade === grade && c.stream === stream)),
+    [role, activeTeacher],
+  );
+
+  // Loans past their due date show as overdue
+  const today = getTodayISO();
+  const viewState = useMemo<SchoolState>(
+    () => ({
+      ...state,
+      libraryLoans: state.libraryLoans.map((l) =>
+        l.status === 'Borrowed' && l.dueDate < today ? { ...l, status: 'Overdue' } : l,
+      ),
+    }),
+    [state, today],
+  );
+
+  const addRecord = useCallback(
+    <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => {
+      const id = `${key}-${Date.now()}`;
+      setState((prev) => {
+        const next = {
+          ...prev,
+          [key]: [...(prev[key] as unknown[]), { ...record, id }],
+          auditLogs: [makeAudit(role, domain, 'Record Added', label), ...prev.auditLogs],
+        } as SchoolState;
+        // Keep both sides of a link in step
+        if (key === 'guardians') {
+          const ids = (record as unknown as Guardian).studentIds;
+          next.students = next.students.map((s) => (ids.includes(s.id) ? { ...s, guardianId: id } : s));
+          next.guardians = next.guardians.map((g) =>
+            g.id === id ? g : { ...g, studentIds: g.studentIds.filter((x) => !ids.includes(x)) },
+          );
+        }
+        if (key === 'routes') {
+          const { assignedBusId } = record as unknown as TransportRoute;
+          next.buses = next.buses.map((b) => (b.id === assignedBusId ? { ...b, routeId: id } : b));
+        }
+        if (key === 'buses') {
+          const { routeId } = record as unknown as Bus;
+          next.routes = next.routes.map((r) => (r.id === routeId ? { ...r, assignedBusId: id } : r));
+        }
+        return next;
+      });
+    },
+    [role],
+  );
+
+  const saveMenuDay = useCallback(
+    (menu: MenuDay) => {
+      const order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+      setState((prev) => ({
+        ...prev,
+        weeklyMenu: [...prev.weeklyMenu.filter((m) => m.day !== menu.day), menu].sort(
+          (a, b) => order.indexOf(a.day) - order.indexOf(b.day),
+        ),
+        auditLogs: [makeAudit(role, 'Kitchen', 'Menu Saved', menu.day), ...prev.auditLogs],
+      }));
+    },
+    [role],
+  );
+
+  const assignStudent = useCallback(
+    (studentId: string, patch: { guardianId?: string; transportRouteId?: string | null }) => {
+      setState((prev) => ({
+        ...prev,
+        students: prev.students.map((s) => (s.id === studentId ? { ...s, ...patch } : s)),
+        guardians:
+          patch.guardianId === undefined
+            ? prev.guardians
+            : prev.guardians.map((g) => ({
+                ...g,
+                studentIds:
+                  g.id === patch.guardianId
+                    ? [...new Set([...g.studentIds, studentId])]
+                    : g.studentIds.filter((x) => x !== studentId),
+              })),
+        auditLogs: [makeAudit(role, 'Students & Parents', 'Student Links Updated', studentId), ...prev.auditLogs],
+      }));
+    },
+    [role],
+  );
 
   useEffect(() => {
     try {
@@ -1138,9 +1265,15 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitClassRegister = useCallback(
     (params: { grade: GradeLevel; stream: StreamName; lesson: string; date: string; entries: RegisterEntry[] }) => {
       const id = `reg-${Date.now()}`;
-      const teacher = state.teachers.find((t) => t.id === activeTeacherId);
-      const teacherName = role === 'Admin' ? 'Beatrice Mwangi' : teacher?.name ?? 'Teacher';
+      const teacherName = role === 'Admin' ? 'Beatrice Mwangi' : activeTeacher?.name ?? 'Teacher';
       const savedOffline = isOffline;
+      const fail = (error: string) => ({ ok: false, error, savedOffline: false, id: '' });
+      if (!canAccessClass(params.grade, params.stream)) return fail('This class is not assigned to you.');
+      if (params.entries.length === 0) return fail('This class has no active pupils.');
+      const taken = state.registerSubmissions.some(
+        (r) => r.date === params.date && r.lesson === params.lesson && r.grade === params.grade && r.stream === params.stream,
+      );
+      if (taken) return fail('A register for this class and lesson is already submitted. Edit it below.');
       const newSub: RegisterSubmission = {
         id,
         date: params.date,
@@ -1172,7 +1305,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       return { ok: true, savedOffline, id };
     },
-    [state.teachers, isOffline, role],
+    [state.registerSubmissions, activeTeacher, activeTeacherId, canAccessClass, isOffline, role],
   );
 
   const updateSameDayRegister = useCallback(
@@ -1181,6 +1314,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!target) return { ok: false, error: 'Register not found.' };
       if (target.date !== getTodayISO() && role !== 'Admin') {
         return { ok: false, error: 'Teachers can only edit registers on the same day.' };
+      }
+      if (!canAccessClass(target.grade, target.stream)) {
+        return { ok: false, error: 'This class is not assigned to you.' };
       }
       setState((prev) => ({
         ...prev,
@@ -1206,7 +1342,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       return { ok: true };
     },
-    [state.registerSubmissions, role, isOffline],
+    [state.registerSubmissions, role, isOffline, canAccessClass],
   );
 
   const adminCorrectRegister = useCallback(
@@ -1266,22 +1402,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const payment = prev.payments.find((p) => p.id === paymentId);
         const student = prev.students.find((s) => s.admissionNumber === admissionNumber);
         if (!payment || !student) return prev;
-        const newPaid = student.feePaidKES + payment.amountKES;
-        const newBal = Math.max(0, student.termFeeKES - newPaid);
         return {
-          ...prev,
+          ...applyFee(prev, student.id, payment.amountKES),
           payments: prev.payments.map((p) =>
             p.id === paymentId
               ? { ...p, matchedStudentId: student.id, accountNumber: student.admissionNumber, status: 'Matched' }
               : p,
-          ),
-          students: prev.students.map((s) =>
-            s.id === student.id ? { ...s, feePaidKES: newPaid, feeBalanceKES: newBal } : s,
-          ),
-          invoices: prev.invoices.map((inv) =>
-            inv.studentId === student.id
-              ? { ...inv, paidKES: newPaid, status: newBal === 0 ? 'Paid' : 'Partial' }
-              : inv,
           ),
           auditLogs: [
             makeAudit(role, 'Finance', 'Unmatched Payment Reconciled', `${payment.receiptCode} (${formatKES(payment.amountKES)}) matched to ${student.name} (${admissionNumber}).`),
@@ -1311,21 +1437,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: 'M-Pesa STK Push',
       };
       setState((prev) => {
-        const updatedStudents = student
-          ? prev.students.map((s) =>
-              s.id === student.id
-                ? {
-                    ...s,
-                    feePaidKES: s.feePaidKES + amountKES,
-                    feeBalanceKES: Math.max(0, s.termFeeKES - (s.feePaidKES + amountKES)),
-                  }
-                : s,
-            )
-          : prev.students;
         return {
-          ...prev,
+          ...(student ? applyFee(prev, student.id, amountKES) : prev),
           payments: [payment, ...prev.payments],
-          students: updatedStudents,
           auditLogs: [
             makeAudit(role, 'Finance', 'STK Push Completed (Mock)', `${formatKES(amountKES)} from ${phone} for ${admissionNumber} (${code}).`),
             ...prev.auditLogs,
@@ -1353,6 +1467,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               {
                 id: `apr-${Date.now()}`,
                 type: 'Expense',
+                expenseId: newExp.id,
                 title: expense.title,
                 detail: `Over KES 50,000 limit · ${expense.vendor}`,
                 amountKES: expense.amountKES,
@@ -1383,7 +1498,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             a.id === approvalId ? { ...a, status: decision, decisionNote: note } : a,
           ),
           expenses: prev.expenses.map((e) =>
-            e.title === item.title && e.status === 'Pending approval'
+            (item.expenseId ? e.id === item.expenseId : e.title === item.title) && e.status === 'Pending approval'
               ? { ...e, status: decision === 'Approved' ? 'Approved' : 'Rejected' }
               : e,
           ),
@@ -1491,7 +1606,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             message,
             category,
             sentAt: new Date().toISOString(),
-            sentBy: ROLE_USER_NAME[role],
+            sentBy: nameFor(role),
             status,
           },
           ...prev.smsLogs,
@@ -1744,6 +1859,8 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Exams
   const updateExamMark = useCallback(
     (studentId: string, subject: string, score: number | null) => {
+      const pupil = state.students.find((s) => s.id === studentId);
+      if (!pupil || !canAccessClass(pupil.grade, pupil.stream)) return;
       setState((prev) => {
         const existing = prev.examMarks.find((m) => m.studentId === studentId && m.subject === subject);
         if (existing) {
@@ -1762,6 +1879,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!stu) return prev;
         return {
           ...prev,
+          auditLogs: [
+            makeAudit(role, 'Exams', 'Mark Entered', `${stu.name} · ${subject}: ${score === null ? 'Cleared' : score}.`),
+            ...prev.auditLogs,
+          ],
           examMarks: [
             ...prev.examMarks,
             {
@@ -1779,12 +1900,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
     },
-    [role],
+    [role, state.students, canAccessClass],
   );
 
   // Alerts sorted by urgency
   const getAlerts = useCallback((): AlertItem[] => {
     const list: AlertItem[] = [];
+    const state = viewState;
 
     // 1. Expiring bus insurance / inspection
     state.buses.forEach((b) => {
@@ -1893,13 +2015,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const rank = { high: 0, medium: 1, low: 2 };
     return list.sort((a, b) => rank[a.urgency] - rank[b.urgency]);
-  }, [state]);
+  }, [viewState]);
 
   return React.createElement(
     SchoolContext.Provider,
     {
       value: {
-        state,
+        state: viewState,
         role,
         setRole,
         isOffline,
@@ -1909,7 +2031,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncAll,
         resetDemoData,
         activeTeacherId,
+        setActiveTeacherId,
         demoParentId,
+        setDemoParentId,
+        userName,
+        canAccessClass,
+        addRecord,
+        saveMenuDay,
+        assignStudent,
         admitStudent,
         updateStudentStatus,
         updateStreamCapacity,

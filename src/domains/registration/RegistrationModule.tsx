@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { Check, AlertTriangle, WifiOff } from 'lucide-react';
 import {
   AttendanceMark,
@@ -43,6 +43,7 @@ export const RegistrationModule: React.FC = () => {
     role,
     isOffline,
     activeTeacherId,
+    canAccessClass,
     admitStudent,
     updateStudentStatus,
     updateStreamCapacity,
@@ -131,12 +132,7 @@ export const RegistrationModule: React.FC = () => {
     const q = recQuery.trim().toLowerCase();
     return state.students
       .filter((s) => {
-        if (role === 'Teacher' && activeTeacher) {
-          const assigned = activeTeacher.assignedClasses.some(
-            (c) => c.grade === s.grade && c.stream === s.stream,
-          );
-          if (!assigned) return false;
-        }
+        if (!canAccessClass(s.grade, s.stream)) return false;
         if (recGrade !== 'All' && s.grade !== recGrade) return false;
         if (recStream !== 'All' && s.stream !== recStream) return false;
         if (q && !s.name.toLowerCase().includes(q) && !s.admissionNumber.toLowerCase().includes(q)) {
@@ -145,7 +141,7 @@ export const RegistrationModule: React.FC = () => {
         return true;
       })
       .map(toClassRecord);
-  }, [state.students, role, activeTeacher, recGrade, recStream, recQuery]);
+  }, [state.students, canAccessClass, recGrade, recStream, recQuery]);
 
   // --- TAB 3: TEACHER CLASS REGISTER ---
   const allowedClasses = useMemo(() => {
@@ -155,12 +151,17 @@ export const RegistrationModule: React.FC = () => {
     return activeTeacher?.assignedClasses ?? [];
   }, [role, state.streams, activeTeacher]);
 
-  const [regClassKey, setRegClassKey] = useState(
-    allowedClasses[0] ? `${allowedClasses[0].grade}-${allowedClasses[0].stream}` : '1-Blue',
-  );
+  const [chosenClass, setRegClassKey] = useState('');
+  const classKeys = allowedClasses.map((c) => `${c.grade}-${c.stream}`);
+  const regClassKey = classKeys.includes(chosenClass) ? chosenClass : classKeys[0] ?? '';
   const [regLesson, setRegLesson] = useState(LESSONS[0]);
   const [regMarks, setRegMarks] = useState<Record<string, AttendanceMark>>({});
-  const [regBanner, setRegBanner] = useState<{ text: string; offline: boolean } | null>(null);
+  const [regBanner, setRegBanner] = useState<{ text: string; offline: boolean; error?: boolean } | null>(null);
+  // Marks belong to one class and lesson, so a change of teacher or class starts fresh
+  useEffect(() => {
+    setRegMarks({});
+    setRegBanner(null);
+  }, [regClassKey, regLesson, activeTeacherId]);
 
   const [selectedGradeStr, selectedStreamStr] = regClassKey.split('-');
   const selGrade = Number(selectedGradeStr) as GradeLevel;
@@ -193,6 +194,10 @@ export const RegistrationModule: React.FC = () => {
       date: getTodayISO(),
       entries,
     });
+    if (!res.ok) {
+      setRegBanner({ text: res.error ?? 'Could not submit.', offline: false, error: true });
+      return;
+    }
     setRegBanner({
       text: res.savedOffline
         ? `Saved offline, will sync — Grade ${selGrade} ${selStream} · ${regLesson}.`
@@ -604,11 +609,7 @@ export const RegistrationModule: React.FC = () => {
               <Field label="Class &amp; stream">
                 <select
                   value={regClassKey}
-                  onChange={(e) => {
-                    setRegClassKey(e.target.value);
-                    setRegMarks({});
-                    setRegBanner(null);
-                  }}
+                  onChange={(e) => setRegClassKey(e.target.value)}
                   className={inputClass}
                 >
                   {allowedClasses.map((c) => (
@@ -639,17 +640,26 @@ export const RegistrationModule: React.FC = () => {
             {regBanner && (
               <div
                 className={`p-3.5 rounded-lg text-sm font-medium flex items-center gap-2 ${
-                  regBanner.offline
+                  regBanner.error
+                    ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]'
+                    : regBanner.offline
                     ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
                     : 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]'
                 }`}
               >
-                {regBanner.offline ? <WifiOff className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
+                {regBanner.error ? <AlertTriangle className="w-4 h-4 shrink-0" /> : regBanner.offline ? <WifiOff className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
                 <span>{regBanner.text}</span>
               </div>
             )}
 
             <div className="divide-y divide-slate-100 border-t border-slate-200">
+              {registerStudents.length === 0 && (
+                <p className="py-4 text-sm text-slate-600">
+                  {allowedClasses.length === 0
+                    ? 'No classes are assigned to you. Ask an Admin to add you on the Teachers screen.'
+                    : 'This class has no active pupils yet.'}
+                </p>
+              )}
               {registerStudents.map((stu) => {
                 const current = getMark(stu.admissionNumber);
                 return (
@@ -699,7 +709,7 @@ export const RegistrationModule: React.FC = () => {
                 Absent: {registerStudents.filter((s) => getMark(s.admissionNumber) === 'Absent').length} ·
                 Late: {registerStudents.filter((s) => getMark(s.admissionNumber) === 'Late').length}
               </p>
-              <Button variant={isOffline ? 'accent' : 'primary'} onClick={handleSubmitRegister}>
+              <Button variant={isOffline ? 'accent' : 'primary'} onClick={handleSubmitRegister} disabled={registerStudents.length === 0}>
                 {isOffline ? 'Save offline (will sync)' : 'Submit class register'}
               </Button>
             </div>

@@ -17,14 +17,16 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm } from '../../components/ui/RecordForm';
 
 type Tab = 'buses' | 'routes' | 'trips';
 
 export const TransportDomain: React.FC = () => {
-  const { state, addTripLog, updateBusExpiry } = useSchool();
+  const { state, addRecord, addTripLog, updateBusExpiry } = useSchool();
+  const [tripError, setTripError] = useState('');
   const [tab, setTab] = useState<Tab>('buses');
   const [tripOpen, setTripOpen] = useState(false);
-  const [busId, setBusId] = useState(state.buses[0]?.id ?? '');
+  const [busId, setBusId] = useState('');
   const [shift, setShift] = useState<'Morning' | 'Evening'>('Morning');
   const [carried, setCarried] = useState('');
   const [note, setNote] = useState('');
@@ -36,7 +38,9 @@ export const TransportDomain: React.FC = () => {
   const logTrip = () => {
     const bus = state.buses.find((b) => b.id === busId);
     const route = state.routes.find((r) => r.id === bus?.routeId);
-    if (!bus || !route) return;
+    if (!bus) return setTripError('Select a bus.');
+    if (!route) return setTripError('That bus has no route. Add a route and assign the bus to it.');
+    setTripError('');
     addTripLog({
       date: getTodayISO(),
       busId: bus.id,
@@ -60,9 +64,53 @@ export const TransportDomain: React.FC = () => {
         subtitle="School buses, routes, drivers, trip log, and compliance expiry"
         domain="transport"
         action={
-          <Button variant="primary" size="sm" onClick={() => setTripOpen(true)}>
-            Log trip
-          </Button>
+          <>
+            <RecordForm
+              button="Add route"
+              title="Add route"
+              fields={[
+                { name: 'name', label: 'Route name' },
+                { name: 'stops', label: 'Stops (comma separated)', optional: true },
+                { name: 'morningDeparture', label: 'Morning departure', type: 'time' },
+                { name: 'eveningDeparture', label: 'Evening departure', type: 'time' },
+                { name: 'termFeeKES', label: 'Term fee (KES)', type: 'number' },
+                { name: 'assignedBusId', label: 'Bus', type: 'select', optional: true, options: state.buses.map((b) => ({ value: b.id, label: b.regNumber })) },
+              ]}
+              onSave={(v) =>
+                addRecord('routes', {
+                  name: v.name, stops: v.stops.split(',').map((x) => x.trim()).filter(Boolean),
+                  morningDeparture: v.morningDeparture, eveningDeparture: v.eveningDeparture,
+                  termFeeKES: Number(v.termFeeKES), assignedBusId: v.assignedBusId,
+                }, 'Transport', v.name)
+              }
+            />
+            <RecordForm
+              button="Add bus"
+              title="Add bus"
+              fields={[
+                { name: 'regNumber', label: 'Registration number' },
+                { name: 'model', label: 'Model' },
+                { name: 'capacity', label: 'Seats', type: 'number' },
+                { name: 'driverName', label: 'Driver name' },
+                { name: 'driverPhone', label: 'Driver phone' },
+                { name: 'conductorName', label: 'Conductor', optional: true },
+                { name: 'insuranceExpiry', label: 'Insurance expires', type: 'date' },
+                { name: 'inspectionExpiry', label: 'Inspection expires', type: 'date' },
+                { name: 'routeId', label: 'Route', type: 'select', optional: true, options: state.routes.map((r) => ({ value: r.id, label: r.name })) },
+              ]}
+              onSave={(v) =>
+                addRecord('buses', {
+                  regNumber: v.regNumber, model: v.model, capacity: Number(v.capacity),
+                  driverName: v.driverName, driverPhone: v.driverPhone, conductorName: v.conductorName,
+                  insuranceExpiry: v.insuranceExpiry, inspectionExpiry: v.inspectionExpiry,
+                  routeId: v.routeId, status: 'Active',
+                }, 'Transport', v.regNumber)
+              }
+            />
+            <Button variant="primary" size="sm" onClick={() => setTripOpen(true)}>
+              Log trip
+            </Button>
+          </>
         }
       />
 
@@ -225,6 +273,7 @@ export const TransportDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Bus">
             <select value={busId} onChange={(e) => setBusId(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {state.buses.map((b) => <option key={b.id} value={b.id}>{b.regNumber} — {b.driverName}</option>)}
             </select>
           </Field>
@@ -242,6 +291,7 @@ export const TransportDomain: React.FC = () => {
           <Field label="Trip note">
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Traffic, stops, arrival note..." className={inputClass} />
           </Field>
+          {tripError && <p className="text-sm font-medium text-[#B91C1C]">{tripError}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setTripOpen(false)}>Cancel</Button>
             <Button variant="primary" onClick={logTrip}>Save trip</Button>

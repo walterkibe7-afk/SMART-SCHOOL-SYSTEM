@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
+  GradeLevel,
+  StreamName,
   Teacher,
+  TimetableSlot,
   addDaysISO,
   formatDateDDMMYYYY,
   getTodayISO,
@@ -16,22 +19,34 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'profiles' | 'timetable' | 'attendance' | 'leave';
 
 export const TeachersDomain: React.FC = () => {
-  const { state, role, updateTeacherAttendance, decideLeave, requestLeave } = useSchool();
+  const { state, role, activeTeacherId, addRecord, updateTeacherAttendance, decideLeave, requestLeave } = useSchool();
+  const isTeacher = role === 'Teacher';
+  // Teachers see only their own profile, lessons and leave
+  const teachers = isTeacher ? state.teachers.filter((x) => x.id === activeTeacherId) : state.teachers;
+  const timetable = isTeacher ? state.timetable.filter((s) => s.teacherId === activeTeacherId) : state.timetable;
+  const leaveRequests = isTeacher ? state.leaveRequests.filter((l) => l.teacherId === activeTeacherId) : state.leaveRequests;
+  const classOptions = state.streams.map((s) => ({ value: `${s.grade}-${s.stream}`, label: `Grade ${s.grade} ${s.stream}` }));
+  const toClass = (key: string) => {
+    const [g, stream] = key.split('-');
+    return { grade: Number(g) as GradeLevel, stream: stream as StreamName };
+  };
   const [tab, setTab] = useState<Tab>('profiles');
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [leaveModal, setLeaveModal] = useState(false);
-  const [lvTeacherId, setLvTeacherId] = useState(state.teachers[0]?.id ?? '');
+  const [pickedTeacherId, setLvTeacherId] = useState('');
+  const lvTeacherId = isTeacher ? activeTeacherId : pickedTeacherId;
   const [lvType, setLvType] = useState<'Sick' | 'Personal' | 'Workshop' | 'Compassionate'>('Personal');
   const [lvStart, setLvStart] = useState(addDaysISO(getTodayISO(), 2));
   const [lvEnd, setLvEnd] = useState(addDaysISO(getTodayISO(), 3));
   const [lvReason, setLvReason] = useState('');
 
-  const present = state.teachers.filter((t) => t.attendanceToday === 'Present').length;
-  const pendingLeaves = state.leaveRequests.filter((l) => l.status === 'Pending').length;
+  const present = teachers.filter((t) => t.attendanceToday === 'Present').length;
+  const pendingLeaves = leaveRequests.filter((l) => l.status === 'Pending').length;
 
   const submitLeave = () => {
     const t = state.teachers.find((x) => x.id === lvTeacherId);
@@ -55,23 +70,75 @@ export const TeachersDomain: React.FC = () => {
         subtitle="Staff profiles, lesson timetable, attendance, and leave requests"
         domain="teachers"
         action={
-          <Button variant="primary" size="sm" onClick={() => setLeaveModal(true)}>
-            Request leave
-          </Button>
+          <>
+            {role === 'Admin' && (
+              <>
+                <RecordForm
+                  button="Add teacher"
+                  title="Add teacher"
+                  fields={[
+                    { name: 'name', label: 'Full name' },
+                    { name: 'roleTitle', label: 'Job title', initial: 'Class teacher' },
+                    { name: 'staffNumber', label: 'Staff number' },
+                    { name: 'tscNumber', label: 'TSC number', optional: true },
+                    { name: 'phone', label: 'Phone', optional: true },
+                    { name: 'email', label: 'Email', optional: true },
+                    { name: 'subjects', label: 'Subjects (comma separated)', optional: true },
+                    { name: 'classes', label: 'Assigned classes', type: 'multi', options: classOptions },
+                  ]}
+                  onSave={({ classes, subjects, ...v }) =>
+                    addRecord('teachers', {
+                      name: v.name, roleTitle: v.roleTitle, staffNumber: v.staffNumber, tscNumber: v.tscNumber,
+                      phone: v.phone, email: v.email,
+                      subjects: subjects.split(',').map((x) => x.trim()).filter(Boolean),
+                      assignedClasses: classes.split(',').map(toClass),
+                      attendanceToday: 'Present', leaveStatus: 'None',
+                    }, 'Teachers', v.name)
+                  }
+                />
+                <RecordForm
+                  button="Add lesson"
+                  title="Add timetable lesson"
+                  fields={[
+                    { name: 'teacherId', label: 'Teacher', type: 'select', options: state.teachers.map((x) => ({ value: x.id, label: x.name })) },
+                    { name: 'classKey', label: 'Class', type: 'select', options: classOptions },
+                    { name: 'day', label: 'Day', type: 'select', options: toOptions(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) },
+                    { name: 'period', label: 'Start time', type: 'time' },
+                    { name: 'subject', label: 'Subject' },
+                    { name: 'room', label: 'Room', optional: true },
+                  ]}
+                  onSave={(v) => {
+                    const clash = state.timetable.some(
+                      (s) => s.day === v.day && s.period === v.period &&
+                        (s.teacherId === v.teacherId || `${s.grade}-${s.stream}` === v.classKey),
+                    );
+                    if (clash) return 'That teacher or class already has a lesson then.';
+                    addRecord('timetable', {
+                      ...toClass(v.classKey), teacherId: v.teacherId, day: v.day as TimetableSlot['day'],
+                      period: v.period, subject: v.subject, room: v.room,
+                    }, 'Teachers', `${v.subject} ${v.day} ${v.period}`);
+                  }}
+                />
+              </>
+            )}
+            <Button variant="primary" size="sm" disabled={teachers.length === 0} onClick={() => setLeaveModal(true)}>
+              Request leave
+            </Button>
+          </>
         }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Total teachers" value={String(state.teachers.length)} sublabel="TSC registered" />
-        <StatCard label="Present today" value={`${present}/${state.teachers.length}`} severity="green" />
+        <StatCard label="Total teachers" value={String(teachers.length)} sublabel="TSC registered" />
+        <StatCard label="Present today" value={`${present}/${teachers.length}`} severity="green" />
         <StatCard label="Pending leave" value={String(pendingLeaves)} severity={pendingLeaves > 0 ? 'amber' : 'green'} />
       </div>
 
       <SegmentedTabs
         tabs={[
-          { id: 'profiles', label: 'Profiles', count: state.teachers.length },
+          { id: 'profiles', label: 'Profiles', count: teachers.length },
           { id: 'timetable', label: 'Timetable' },
-          { id: 'attendance', label: 'Attendance' },
+          ...(isTeacher ? [] : [{ id: 'attendance', label: 'Attendance' }]),
           { id: 'leave', label: 'Leave', count: pendingLeaves },
         ]}
         active={tab}
@@ -80,7 +147,7 @@ export const TeachersDomain: React.FC = () => {
 
       {tab === 'profiles' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {state.teachers.map((t) => (
+          {teachers.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -126,7 +193,7 @@ export const TeachersDomain: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-[13px]">
-                {state.timetable.map((slot) => {
+                {timetable.map((slot) => {
                   const teacher = state.teachers.find((t) => t.id === slot.teacherId);
                   return (
                     <tr key={slot.id}>
@@ -145,7 +212,7 @@ export const TeachersDomain: React.FC = () => {
         </div>
       )}
 
-      {tab === 'attendance' && (
+      {tab === 'attendance' && !isTeacher && (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
           {state.teachers.map((t) => (
             <div key={t.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -176,7 +243,7 @@ export const TeachersDomain: React.FC = () => {
 
       {tab === 'leave' && (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-          {state.leaveRequests.map((lv) => (
+          {leaveRequests.map((lv) => (
             <div key={lv.id} className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-[#0C1C33]">
@@ -228,7 +295,8 @@ export const TeachersDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Teacher">
             <select value={lvTeacherId} onChange={(e) => setLvTeacherId(e.target.value)} className={inputClass}>
-              {state.teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {!isTeacher && <option value="">Select…</option>}
+              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </Field>
           <Field label="Leave type">

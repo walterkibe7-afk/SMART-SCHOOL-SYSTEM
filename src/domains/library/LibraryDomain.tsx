@@ -10,14 +10,15 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'catalogue' | 'loans' | 'overdue';
 
 export const LibraryDomain: React.FC = () => {
-  const { state, borrowLibraryBook, returnLibraryBook } = useSchool();
+  const { state, addRecord, borrowLibraryBook, returnLibraryBook } = useSchool();
   const [tab, setTab] = useState<Tab>('catalogue');
   const [loanOpen, setLoanOpen] = useState(false);
-  const [bookId, setBookId] = useState(state.libraryBooks[0]?.id ?? '');
+  const [bookId, setBookId] = useState('');
   const [adm, setAdm] = useState('');
 
   const overdue = state.libraryLoans.filter((l) => l.status === 'Overdue');
@@ -29,7 +30,29 @@ export const LibraryDomain: React.FC = () => {
         title="Library"
         subtitle="Catalogue, borrowing, returns, and overdue list"
         domain="library"
-        action={<Button variant="primary" size="sm" onClick={() => setLoanOpen(true)}>Lend book</Button>}
+        action={
+          <>
+            <RecordForm
+              button="Add book"
+              title="Add library book"
+              fields={[
+                { name: 'title', label: 'Title' },
+                { name: 'author', label: 'Author' },
+                { name: 'isbn', label: 'ISBN', optional: true },
+                { name: 'category', label: 'Category', type: 'select', options: toOptions(['Fiction', 'Kiswahili', 'Science', 'History', 'Biography']) },
+                { name: 'shelf', label: 'Shelf', optional: true },
+                { name: 'totalCopies', label: 'Copies', type: 'number' },
+              ]}
+              onSave={(v) =>
+                addRecord('libraryBooks', {
+                  title: v.title, author: v.author, isbn: v.isbn, category: v.category as 'Fiction', shelf: v.shelf,
+                  totalCopies: Number(v.totalCopies), availableCopies: Number(v.totalCopies),
+                }, 'Library', v.title)
+              }
+            />
+            <Button variant="primary" size="sm" onClick={() => setLoanOpen(true)}>Lend book</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -111,6 +134,7 @@ export const LibraryDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Book">
             <select value={bookId} onChange={(e) => setBookId(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {state.libraryBooks.filter((b) => b.availableCopies > 0).map((b) => (
                 <option key={b.id} value={b.id}>{b.title} ({b.availableCopies} free)</option>
               ))}
@@ -118,7 +142,8 @@ export const LibraryDomain: React.FC = () => {
           </Field>
           <Field label="Student">
             <select value={adm} onChange={(e) => setAdm(e.target.value)} className={inputClass}>
-              {state.students.filter((s) => s.status === 'Active').slice(0, 40).map((s) => (
+              <option value="">Select…</option>
+              {state.students.filter((s) => s.status === 'Active').map((s) => (
                 <option key={s.id} value={s.admissionNumber}>{s.admissionNumber} — {s.name}</option>
               ))}
             </select>
@@ -127,6 +152,7 @@ export const LibraryDomain: React.FC = () => {
             <Button variant="secondary" onClick={() => setLoanOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
+              disabled={!adm || !state.libraryBooks.some((b) => b.id === bookId && b.availableCopies > 0)}
               onClick={() => {
                 borrowLibraryBook(bookId, adm);
                 setLoanOpen(false);

@@ -10,14 +10,15 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'teams' | 'fixtures' | 'equipment';
 
 export const SportsDomain: React.FC = () => {
-  const { state, recordFixtureResult, addFixture } = useSchool();
+  const { state, addRecord, recordFixtureResult, addFixture } = useSchool();
   const [tab, setTab] = useState<Tab>('teams');
   const [addOpen, setAddOpen] = useState(false);
-  const [teamName, setTeamName] = useState(state.sportsTeams[0]?.name ?? '');
+  const [teamName, setTeamName] = useState('');
   const [opponent, setOpponent] = useState('');
   const [venue, setVenue] = useState('Mlimani Field A');
   const [date, setDate] = useState(addDaysISO(getTodayISO(), 7));
@@ -27,7 +28,7 @@ export const SportsDomain: React.FC = () => {
   const [resultText, setResultText] = useState('');
 
   const handleAddFixture = () => {
-    if (!opponent.trim()) return;
+    if (!teamName || !opponent.trim()) return;
     addFixture({ teamName, opponent: opponent.trim(), venue, date, time });
     setOpponent('');
     setAddOpen(false);
@@ -39,7 +40,44 @@ export const SportsDomain: React.FC = () => {
         title="Sports"
         subtitle="School teams, fixtures and results, and sports equipment"
         domain="sports"
-        action={<Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>Add fixture</Button>}
+        action={
+          <>
+            <RecordForm
+              button="Add team"
+              title="Add team"
+              fields={[
+                { name: 'name', label: 'Team name' },
+                { name: 'sport', label: 'Sport', type: 'select', options: toOptions(['Football', 'Netball', 'Athletics', 'Swimming']) },
+                { name: 'ageGroup', label: 'Age group' },
+                { name: 'coachName', label: 'Coach' },
+                { name: 'captainName', label: 'Captain', optional: true },
+                { name: 'playerCount', label: 'Players', type: 'number' },
+              ]}
+              onSave={(v) =>
+                addRecord('sportsTeams', {
+                  name: v.name, sport: v.sport as 'Football', ageGroup: v.ageGroup, coachName: v.coachName,
+                  captainName: v.captainName, playerCount: Number(v.playerCount),
+                }, 'Sports', v.name)
+              }
+            />
+            <RecordForm
+              button="Add equipment"
+              title="Add equipment"
+              fields={[
+                { name: 'item', label: 'Item' },
+                { name: 'sport', label: 'Sport' },
+                { name: 'quantity', label: 'Quantity', type: 'number' },
+                { name: 'condition', label: 'Condition', type: 'select', options: toOptions(['Good', 'Fair', 'Replace']) },
+              ]}
+              onSave={(v) =>
+                addRecord('sportsEquipment', {
+                  item: v.item, sport: v.sport, quantity: Number(v.quantity), condition: v.condition as 'Good',
+                }, 'Sports', v.item)
+              }
+            />
+            <Button variant="primary" size="sm" disabled={state.sportsTeams.length === 0} onClick={() => setAddOpen(true)}>Add fixture</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -145,6 +183,7 @@ export const SportsDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Team">
             <select value={teamName} onChange={(e) => setTeamName(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {state.sportsTeams.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
             </select>
           </Field>

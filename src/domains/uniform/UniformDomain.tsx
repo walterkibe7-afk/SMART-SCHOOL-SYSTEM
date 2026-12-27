@@ -10,14 +10,15 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm } from '../../components/ui/RecordForm';
 
 type Tab = 'stock' | 'issues';
 
 export const UniformDomain: React.FC = () => {
-  const { state, issueUniform, restockUniform } = useSchool();
+  const { state, addRecord, issueUniform, restockUniform } = useSchool();
   const [tab, setTab] = useState<Tab>('stock');
   const [issueOpen, setIssueOpen] = useState(false);
-  const [itemId, setItemId] = useState(state.uniformItems[0]?.id ?? '');
+  const [itemId, setItemId] = useState('');
   const [adm, setAdm] = useState('');
   const [qty, setQty] = useState('1');
   const [payStatus, setPayStatus] = useState<'Paid' | 'Billed to fee'>('Paid');
@@ -36,7 +37,28 @@ export const UniformDomain: React.FC = () => {
         title="Uniform"
         subtitle="Stock by item and size, issues, and sales"
         domain="uniform"
-        action={<Button variant="primary" size="sm" onClick={() => setIssueOpen(true)}>Issue uniform</Button>}
+        action={
+          <>
+            <RecordForm
+              button="Add item"
+              title="Add uniform item"
+              fields={[
+                { name: 'name', label: 'Item' },
+                { name: 'size', label: 'Size' },
+                { name: 'quantity', label: 'Quantity', type: 'number' },
+                { name: 'reorderLevel', label: 'Reorder at', type: 'number' },
+                { name: 'priceKES', label: 'Price (KES)', type: 'number' },
+              ]}
+              onSave={(v) =>
+                addRecord('uniformItems', {
+                  name: v.name, size: v.size, quantity: Number(v.quantity),
+                  reorderLevel: Number(v.reorderLevel), priceKES: Number(v.priceKES),
+                }, 'Uniform', `${v.name} size ${v.size}`)
+              }
+            />
+            <Button variant="primary" size="sm" onClick={() => setIssueOpen(true)}>Issue uniform</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -121,6 +143,7 @@ export const UniformDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Item & size">
             <select value={itemId} onChange={(e) => setItemId(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {state.uniformItems.map((u) => (
                 <option key={u.id} value={u.id}>{u.name} · Sz {u.size} ({u.quantity} left) — {formatKES(u.priceKES)}</option>
               ))}
@@ -128,7 +151,8 @@ export const UniformDomain: React.FC = () => {
           </Field>
           <Field label="Student">
             <select value={adm} onChange={(e) => setAdm(e.target.value)} className={inputClass}>
-              {state.students.filter((s) => s.status === 'Active').slice(0, 40).map((s) => (
+              <option value="">Select…</option>
+              {state.students.filter((s) => s.status === 'Active').map((s) => (
                 <option key={s.id} value={s.admissionNumber}>{s.admissionNumber} — {s.name}</option>
               ))}
             </select>
@@ -144,7 +168,7 @@ export const UniformDomain: React.FC = () => {
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setIssueOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleIssue}>Confirm issue</Button>
+            <Button variant="primary" onClick={handleIssue} disabled={!adm || !(Number(qty) > 0) || (state.uniformItems.find((u) => u.id === itemId)?.quantity ?? -1) < Number(qty)}>Confirm issue</Button>
           </div>
         </div>
       </Modal>

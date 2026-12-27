@@ -10,14 +10,15 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'stock' | 'issues';
 
 export const BooksDomain: React.FC = () => {
-  const { state, issueTextbook, returnTextbook } = useSchool();
+  const { state, addRecord, issueTextbook, returnTextbook } = useSchool();
   const [tab, setTab] = useState<Tab>('stock');
   const [open, setOpen] = useState(false);
-  const [bookId, setBookId] = useState(state.textbooks[0]?.id ?? '');
+  const [bookId, setBookId] = useState('');
   const [adm, setAdm] = useState('');
 
   const totalCopies = state.textbooks.reduce((a, b) => a + b.totalCopies, 0);
@@ -29,7 +30,30 @@ export const BooksDomain: React.FC = () => {
         title="Books"
         subtitle="CBC textbook stock by class, issues, and returns"
         domain="books"
-        action={<Button variant="primary" size="sm" onClick={() => setOpen(true)}>Issue textbook</Button>}
+        action={
+          <>
+            <RecordForm
+              button="Add textbook"
+              title="Add textbook"
+              fields={[
+                { name: 'title', label: 'Title' },
+                { name: 'subject', label: 'Subject' },
+                { name: 'grade', label: 'Grade', type: 'select', options: toOptions([1, 2, 3, 4, 5, 6]) },
+                { name: 'publisher', label: 'Publisher', optional: true },
+                { name: 'totalCopies', label: 'Copies', type: 'number' },
+              ]}
+              onSave={(v) => {
+                // Returns are matched by title, so titles must be unique
+                if (state.textbooks.some((b) => b.title === v.title)) return 'That title is already listed.';
+                addRecord('textbooks', {
+                  title: v.title, subject: v.subject, grade: Number(v.grade) as 1, publisher: v.publisher,
+                  totalCopies: Number(v.totalCopies), issuedCopies: 0,
+                }, 'Books', v.title);
+              }}
+            />
+            <Button variant="primary" size="sm" onClick={() => setOpen(true)}>Issue textbook</Button>
+          </>
+        }
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -102,6 +126,7 @@ export const BooksDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Textbook">
             <select value={bookId} onChange={(e) => setBookId(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {state.textbooks.map((b) => (
                 <option key={b.id} value={b.id}>G{b.grade} — {b.title} ({b.totalCopies - b.issuedCopies} free)</option>
               ))}
@@ -109,7 +134,8 @@ export const BooksDomain: React.FC = () => {
           </Field>
           <Field label="Student">
             <select value={adm} onChange={(e) => setAdm(e.target.value)} className={inputClass}>
-              {state.students.filter((s) => s.status === 'Active').slice(0, 40).map((s) => (
+              <option value="">Select…</option>
+              {state.students.filter((s) => s.status === 'Active').map((s) => (
                 <option key={s.id} value={s.admissionNumber}>{s.admissionNumber} — {s.name}</option>
               ))}
             </select>
@@ -118,6 +144,7 @@ export const BooksDomain: React.FC = () => {
             <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
             <Button
               variant="primary"
+              disabled={!adm || !state.textbooks.some((b) => b.id === bookId && b.issuedCopies < b.totalCopies)}
               onClick={() => {
                 issueTextbook(bookId, adm);
                 setOpen(false);

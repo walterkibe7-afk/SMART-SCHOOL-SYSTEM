@@ -25,7 +25,6 @@ import {
   ALL_ROLES,
   ROLE_HOME,
   ROLE_ROUTES,
-  ROLE_USER_NAME,
   UserRole,
   useSchool,
 } from '../../data/schoolData';
@@ -55,7 +54,12 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { role, setRole, isOffline, setIsOffline, pendingSyncCount, resetDemoData } = useSchool();
+  const {
+    state, role, setRole, isOffline, setIsOffline, pendingSyncCount, resetDemoData,
+    userName, activeTeacherId, setActiveTeacherId, demoParentId, setDemoParentId,
+  } = useSchool();
+  // Stands in for login: which teacher or parent is using the app
+  const people = role === 'Teacher' ? state.teachers : role === 'Parent' ? state.guardians : [];
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -152,6 +156,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <span className="hidden sm:inline">{isOffline ? 'Offline' : 'Online'}</span>
           </button>
 
+          {people.length > 0 && (
+            <select
+              aria-label={`Signed in ${role}`}
+              value={role === 'Teacher' ? activeTeacherId : demoParentId}
+              onChange={(e) =>
+                role === 'Teacher' ? setActiveTeacherId(e.target.value) : setDemoParentId(e.target.value)
+              }
+              className="min-h-[40px] max-w-[110px] sm:max-w-[200px] px-2 bg-white border border-slate-300 rounded-lg text-[13px] font-medium cursor-pointer"
+            >
+              {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          )}
+
           <label className="flex items-center gap-2 shrink-0">
             <span className="sr-only">Switch demo role</span>
             <select
@@ -201,7 +218,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <div className="pt-4 mt-4 border-t border-slate-200 space-y-2">
               <div className="px-2">
                 <p className="text-[12px] font-medium text-slate-900 truncate">
-                  {ROLE_USER_NAME[role]}
+                  {userName}
                 </p>
                 <p className="text-[12px] text-slate-500">Term 3 · 2026 · Nairobi</p>
               </div>

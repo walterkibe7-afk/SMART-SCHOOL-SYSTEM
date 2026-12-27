@@ -344,7 +344,8 @@ export const FinanceDomain: React.FC = () => {
           </p>
           <Field label="Admission number (account number)">
             <select value={stkAdm} onChange={(e) => setStkAdm(e.target.value)} className={inputClass}>
-              {activeStudents.slice(0, 30).map((s) => (
+              <option value="">Select…</option>
+              {activeStudents.map((s) => (
                 <option key={s.id} value={s.admissionNumber}>
                   {s.admissionNumber} — {s.name} (bal {formatKES(s.feeBalanceKES)})
                 </option>
@@ -374,6 +375,7 @@ export const FinanceDomain: React.FC = () => {
         <div className="space-y-4">
           <Field label="Select student admission number">
             <select value={matchAdm} onChange={(e) => setMatchAdm(e.target.value)} className={inputClass}>
+              <option value="">Select…</option>
               {activeStudents.map((s) => (
                 <option key={s.id} value={s.admissionNumber}>
                   {s.admissionNumber} — {s.name} (Grade {s.grade} {s.stream})

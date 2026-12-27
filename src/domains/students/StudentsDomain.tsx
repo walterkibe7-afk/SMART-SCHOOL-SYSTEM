@@ -6,6 +6,7 @@ import {
   Student,
   formatDateTimeEAT,
   formatKES,
+  getTodayISO,
   useSchool,
 } from '../../data/schoolData';
 import {
@@ -18,11 +19,13 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type Tab = 'students' | 'guardians' | 'sms';
 
 export const StudentsDomain: React.FC = () => {
-  const { state, role, isOffline, activeTeacherId, sendSms } = useSchool();
+  const { state, role, isOffline, canAccessClass, sendSms, addRecord, assignStudent } = useSchool();
+  const canManage = role === 'Admin' || role === 'Registrar';
   const [tab, setTab] = useState<Tab>('students');
   const [query, setQuery] = useState('');
   const [gradeFilter, setGradeFilter] = useState<'All' | GradeLevel>('All');
@@ -34,21 +37,20 @@ export const StudentsDomain: React.FC = () => {
   const [smsCat, setSmsCat] = useState<SmsMessage['category']>('General');
   const [smsBody, setSmsBody] = useState('');
 
-  const activeTeacher = state.teachers.find((t) => t.id === activeTeacherId);
-
   const visibleStudents = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.students.filter((s) => {
-      if (role === 'Teacher' && activeTeacher) {
-        if (!activeTeacher.assignedClasses.some((c) => c.grade === s.grade && c.stream === s.stream)) {
-          return false;
-        }
-      }
+      if (!canAccessClass(s.grade, s.stream)) return false;
       if (gradeFilter !== 'All' && s.grade !== gradeFilter) return false;
       if (!q) return true;
       return s.name.toLowerCase().includes(q) || s.admissionNumber.toLowerCase().includes(q);
     });
-  }, [state.students, role, activeTeacher, gradeFilter, query]);
+  }, [state.students, canAccessClass, gradeFilter, query]);
+
+  // Teachers only see the guardians of their own pupils
+  const guardians = state.guardians.filter(
+    (g) => role !== 'Teacher' || state.students.some((s) => s.guardianId === g.id && canAccessClass(s.grade, s.stream)),
+  );
 
   const handleSendSms = () => {
     if (!smsToName.trim() || !smsBody.trim()) return;
@@ -64,17 +66,57 @@ export const StudentsDomain: React.FC = () => {
         subtitle="Class lists, guardian directory, and parent SMS log"
         domain="students"
         action={
-          <Button variant="primary" size="sm" onClick={() => setSmsOpen(true)}>
-            <MessageSquare className="w-4 h-4" />
-            Send SMS
-          </Button>
+          <>
+            {canManage && (
+              <RecordForm
+                button="Add guardian"
+                title="Add parent or guardian"
+                fields={[
+                  { name: 'name', label: 'Full name' },
+                  { name: 'relationship', label: 'Relationship', type: 'select', options: toOptions(['Mother', 'Father', 'Guardian']) },
+                  { name: 'phone', label: 'Phone' },
+                  { name: 'email', label: 'Email', optional: true },
+                  { name: 'location', label: 'Home area', optional: true },
+                  { name: 'children', label: 'Children', type: 'multi', optional: true, options: state.students.map((s) => ({ value: s.id, label: s.name })) },
+                ]}
+                onSave={({ children, relationship, ...v }) =>
+                  addRecord('guardians', {
+                    name: v.name, phone: v.phone, email: v.email, location: v.location,
+                    relationship: relationship as 'Mother' | 'Father' | 'Guardian',
+                    studentIds: children ? children.split(',') : [],
+                  }, 'Students & Parents', v.name)
+                }
+              />
+            )}
+            {role === 'Admin' && (
+              <RecordForm
+                button="Post notice"
+                title="Post a notice to parents"
+                fields={[
+                  { name: 'titleEn', label: 'Title (English)' },
+                  { name: 'bodyEn', label: 'Message (English)' },
+                  { name: 'titleSw', label: 'Title (Kiswahili)' },
+                  { name: 'bodySw', label: 'Message (Kiswahili)' },
+                ]}
+                onSave={(v) =>
+                  addRecord('notices', {
+                    titleEn: v.titleEn, bodyEn: v.bodyEn, titleSw: v.titleSw, bodySw: v.bodySw,
+                    date: getTodayISO(), audience: 'All Parents',
+                  }, 'Students & Parents', v.titleEn)
+                }
+              />
+            )}
+            <Button variant="primary" size="sm" onClick={() => setSmsOpen(true)}>
+              Send SMS
+            </Button>
+          </>
         }
       />
 
       <SegmentedTabs
         tabs={[
           { id: 'students', label: 'Class Lists', count: visibleStudents.length },
-          { id: 'guardians', label: 'Guardians', count: state.guardians.length },
+          { id: 'guardians', label: 'Guardians', count: guardians.length },
           { id: 'sms', label: 'SMS Log', count: state.smsLogs.length },
         ]}
         active={tab}
@@ -109,7 +151,7 @@ export const StudentsDomain: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[13px]">
-                  {visibleStudents.slice(0, 45).map((s) => {
+                  {visibleStudents.map((s) => {
                     const g = state.guardians.find((x) => x.id === s.guardianId);
                     return (
                       <tr key={s.id} className="hover:bg-slate-50/70">
@@ -140,7 +182,7 @@ export const StudentsDomain: React.FC = () => {
 
       {tab === 'guardians' && (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
-          {state.guardians.slice(0, 40).map((g) => (
+          {guardians.map((g) => (
             <div key={g.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <p className="text-sm font-semibold text-[#0C1C33]">{g.name} · {g.relationship}</p>
@@ -185,6 +227,7 @@ export const StudentsDomain: React.FC = () => {
 
       <Modal open={Boolean(selectedStudent)} onClose={() => setSelectedStudent(null)} title={selectedStudent?.name ?? ''}>
         {selectedStudent && (() => {
+          const current = state.students.find((s) => s.id === selectedStudent.id) ?? selectedStudent;
           const g = state.guardians.find((x) => x.id === selectedStudent.guardianId);
           const rt = state.routes.find((r) => r.id === selectedStudent.transportRouteId);
           return (
@@ -199,6 +242,22 @@ export const StudentsDomain: React.FC = () => {
                 )}
                 <div><p className="text-[12px] text-slate-500">Health note</p><p>{selectedStudent.healthNote}</p></div>
               </div>
+              {canManage && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Field label="Guardian">
+                    <select value={current.guardianId} onChange={(e) => { assignStudent(current.id, { guardianId: e.target.value }); setSelectedStudent({ ...current, guardianId: e.target.value }); }} className={inputClass}>
+                      <option value="">None</option>
+                      {state.guardians.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Bus route">
+                    <select value={current.transportRouteId ?? ''} onChange={(e) => { const transportRouteId = e.target.value || null; assignStudent(current.id, { transportRouteId }); setSelectedStudent({ ...current, transportRouteId }); }} className={inputClass}>
+                      <option value="">Self drop-off</option>
+                      {state.routes.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                  </Field>
+                </div>
+              )}
               {g && (
                 <Button
                   variant="primary"
