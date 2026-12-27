@@ -4,25 +4,25 @@ A mobile-first, front-end only web app for a private Kenyan school (Grades 1–6
 
 ## Running locally
 
-Needs [Bun](https://bun.sh) and [Podman](https://podman.io) with its machine started (`podman machine start`). The database script uses Windows PowerShell.
+Needs [Bun](https://bun.sh) and [Podman](https://podman.io) with its machine started (`podman machine start`). The backend scripts use Windows PowerShell. Rust does not need to be installed: the API is built inside a container.
 
 ```powershell
 bun install
-bun run db:start     # PostgreSQL container, writes DATABASE_URL to .env
-bun run db:migrate
-bun run dev:server   # API on http://127.0.0.1:3001
-bun run dev          # app on http://localhost:3000 (second terminal)
+bun run backend      # PostgreSQL, Redis and the Rust API (http://127.0.0.1:3001)
+bun run dev          # app on http://localhost:3000
 ```
 
-`bun run lint` type-checks and `bun run test` runs the server tests. The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
+Run `bun run backend` again after changing Rust code. `bun run backend:stop` stops the containers and keeps the data.
+
+`bun run lint` type-checks the app and `bun run test` runs the Rust tests. The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
 
 ## Logs
 
-The API server writes `logs/app-YYYY-MM-DD.log`, one JSON object per line. Nothing is shown in the app.
+The API writes `logs/app-YYYY-MM-DD.log`, one JSON object per line. Nothing is shown in the app.
 
-It records server starts, crashes and API requests, plus what the browser reports: errors, page visits and action names. It leaves out names, phone numbers and request bodies, although an error message could contain them. Files are deleted after 14 days (checked when the server starts) and are not committed to Git.
+It records server starts, crashes and API requests, plus what the browser reports: errors, page visits and action names. It leaves out names, phone numbers and request bodies, although an error message could contain them. Files are deleted after 14 days (checked when the API starts) and are not committed to Git.
 
-The server (`bun run dev:server`) must be running. Browser entries sent while it is down are lost.
+The API must be running. Browser entries sent while it is down are lost.
 
 ```powershell
 Get-Content logs\app-*.log -Tail 50                        # latest entries

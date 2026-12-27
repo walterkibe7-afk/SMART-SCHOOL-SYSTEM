@@ -1,0 +1,16 @@
+[package]
+name = "school-api"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = "0.8"
+chrono = "0.4"
+redis = { version = "0.32", features = ["tokio-comp"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "net"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

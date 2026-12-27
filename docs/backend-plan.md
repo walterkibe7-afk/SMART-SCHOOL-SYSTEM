@@ -6,17 +6,27 @@ Replace the browser-only demo data (`localStorage`) with a shared database, a se
 
 ## Stack
 
-| Part | Choice | Why |
+| Part | Choice | Used for |
 |---|---|---|
-| Database | PostgreSQL, run locally with Podman | School, fee and payment records are closely related |
-| Server | Express on Bun, in `server/` | Express is already a dependency |
-| Queries and migrations | Drizzle | Typed, and the schema lives in TypeScript |
-| Input checks | Zod | One schema per request |
-| Login | Server sessions in an HttpOnly cookie, passwords hashed with `Bun.password` | Simple and easy to revoke |
+| Server | Rust with Axum, in `backend/`, built in a container | The API |
+| Database | PostgreSQL | The only permanent record of school data |
+| Queries and migrations | SQLx | SQL migrations run when the API starts |
+| Cache | Redis | Sessions, login rate limits, dashboard totals |
+| Login | HttpOnly session cookie, Argon2 password hashes | Easy to revoke |
+| Logging | A small logger, one JSON line per event in `logs/` | Errors and activity, never shown in the app |
+
+PostgreSQL, Redis and the API run locally in Podman containers.
+
+Rules:
+
+- Redis holds nothing that cannot be rebuilt or recreated by signing in again. Changes to data clear the matching cache entries.
+- Events are written to an `outbox` table in the same database transaction as the change, then handled by a background task in the API (SMS, M-Pesa), so none are lost.
+- A task can run twice, so it checks whether the work was already done. This matters most for payments and SMS.
+- Kafka was considered and left out: it is more to run than one school needs.
 
 ## Tables
 
-- **Access:** `users`, `sessions`, `audit_log`
+- **Access:** `users`, `audit_log`, `outbox` (sessions live in Redis)
 - **People:** `students`, `guardians`, `student_guardians`, `teachers`, `teacher_classes`, `kemis_records`
 - **Classes:** `streams`, `enrolments` (per year and term), `registers`, `register_entries`, `register_corrections`, `timetable_slots`, `leave_requests`
 - **Money:** `fee_structures`, `invoices`, `payments`, `payment_allocations`, `expenses`, `approvals`
@@ -55,7 +65,7 @@ In `src/data/schoolData.ts`:
 
 Each phase ends with a working app and its own pull request into `main`.
 
-1. **Setup:** Postgres container, `server/`, migrations, a health check, a Vite proxy for `/api`.
+1. **Setup (done):** PostgreSQL and Redis containers, the Rust API, first migration, health check, logging, Vite proxy.
 2. **Login and roles:** users, sessions, permission checks; the role switcher becomes development-only.
 3. **Students and registration:** students, guardians, streams, admissions, KEMIS, seed script.
 4. **Registers and teachers:** attendance, corrections, leave, timetable.
