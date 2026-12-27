@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { useAuth } from '../auth';
 
 // ============================================================================
 // 1. CORE TYPES & ROLES
@@ -598,6 +599,7 @@ export function toClassRecord(student: Student): ClassRecord {
 export const ROLE_ROUTES: Record<UserRole, string[]> = {
   Admin: [
     '/',
+    '/accounts',
     '/audit',
     '/registration',
     '/finance',
@@ -636,21 +638,6 @@ export const ROLE_HOME: Record<UserRole, string> = {
   'Store keeper': '/uniform',
   Librarian: '/library',
   Parent: '/parent',
-};
-
-// Demo user name per role
-export const ROLE_USER_NAME: Record<UserRole, string> = {
-  Admin: 'Beatrice Mwangi (Principal)',
-  Registrar: 'Samuel Kiptoo (Registrar)',
-  Teacher: 'Mary Akinyi (Teacher)',
-  Bursar: 'David Njoroge (Bursar)',
-  'Exams officer': 'Caroline Chebet (Exams)',
-  'Transport officer': 'Peter Otieno (Transport)',
-  'Kitchen manager': 'Agnes Muthoni (Kitchen)',
-  'Sports master': 'John Barasa (Sports)',
-  'Store keeper': 'Esther Nekesa (Store)',
-  Librarian: 'Joseph Waweru (Library)',
-  Parent: 'Grace Wanjiku Kamau',
 };
 
 // ============================================================================
@@ -791,7 +778,6 @@ export type RecordKey =
 export interface SchoolContextValue {
   state: SchoolState;
   role: UserRole;
-  setRole: (role: UserRole) => void;
   isOffline: boolean;
   setIsOffline: (offline: boolean) => void;
   pendingSyncCount: number;
@@ -800,9 +786,8 @@ export interface SchoolContextValue {
   resetDemoData: () => void;
   // Who is using the app until real login exists ('' when no such record yet)
   activeTeacherId: string;
-  setActiveTeacherId: (id: string) => void;
-  demoParentId: string;
-  setDemoParentId: (id: string) => void;
+  /** The guardian record of the signed-in parent, or empty. */
+  parentId: string;
   userName: string;
   canAccessClass: (grade: GradeLevel, stream: StreamName) => boolean;
   addRecord: <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => void;
@@ -862,7 +847,12 @@ const SchoolContext = createContext<SchoolContextValue | null>(null);
 
 // Name of the selected teacher or parent, so audit entries and SMS show who acted
 const sessionNames: Partial<Record<UserRole, string>> = {};
-const nameFor = (role: UserRole) => sessionNames[role] ?? ROLE_USER_NAME[role];
+// Kenyan numbers compare the same written as 07..., 2547... or +2547...
+const samePhone = (phone: string, username: string) => {
+  const digits = (x: string) => x.replace(/\D/g, '').replace(/^0(?=\d{9}$)/, '254');
+  return username.startsWith('+') && digits(phone) === digits(username);
+};
+const nameFor = (role: UserRole) => sessionNames[role] ?? role;
 
 function makeAudit(role: UserRole, domain: string, action: string, detail: string): AuditLogEntry {
   return {
@@ -905,19 +895,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return buildSeedState();
   });
 
-  const [role, setRole] = useState<UserRole>('Admin');
+  const { account } = useAuth();
+  const role = account.role;
   const [isOffline, setIsOffline] = useState<boolean>(false);
 
-  const [teacherChoice, setActiveTeacherId] = useState('');
-  const [parentChoice, setDemoParentId] = useState('');
-  const activeTeacher = state.teachers.find((t) => t.id === teacherChoice) ?? state.teachers[0];
-  const activeParent = state.guardians.find((g) => g.id === parentChoice) ?? state.guardians[0];
+  // Until teachers and guardians are in the database, an account is matched to its
+  // record on this browser by email or phone. With no match it sees no records.
+  const isOwn = (record: { email: string; phone: string }) =>
+    record.email.trim().toLowerCase() === account.username || samePhone(record.phone, account.username);
+  const activeTeacher = role === 'Teacher' ? state.teachers.find(isOwn) : undefined;
   const activeTeacherId = activeTeacher?.id ?? '';
-  const demoParentId = activeParent?.id ?? '';
+  const parentId = (role === 'Parent' ? state.guardians.find(isOwn)?.id : undefined) ?? '';
 
-  sessionNames.Teacher = activeTeacher ? `${activeTeacher.name} (Teacher)` : 'Teacher';
-  sessionNames.Parent = activeParent?.name ?? 'Parent';
-  const userName = nameFor(role);
+  const userName = `${account.name} (${role})`;
+  sessionNames[role] = userName;
 
   // A teacher only reaches their assigned classes; with no teacher record, none
   const canAccessClass = useCallback(
@@ -1265,7 +1256,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitClassRegister = useCallback(
     (params: { grade: GradeLevel; stream: StreamName; lesson: string; date: string; entries: RegisterEntry[] }) => {
       const id = `reg-${Date.now()}`;
-      const teacherName = role === 'Admin' ? 'Beatrice Mwangi' : activeTeacher?.name ?? 'Teacher';
+      const teacherName = activeTeacher?.name ?? account.name;
       const savedOffline = isOffline;
       const fail = (error: string) => ({ ok: false, error, savedOffline: false, id: '' });
       if (!canAccessClass(params.grade, params.stream)) return fail('This class is not assigned to you.');
@@ -1370,7 +1361,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 corrections: [
                   {
                     id: `cor-${Date.now()}`,
-                    correctedBy: ROLE_USER_NAME[role],
+                    correctedBy: nameFor(role),
                     correctedAt: new Date().toISOString(),
                     reason: reason.trim(),
                     changedCount,
@@ -2023,7 +2014,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       value: {
         state: viewState,
         role,
-        setRole,
         isOffline,
         setIsOffline,
         pendingSyncCount,
@@ -2031,9 +2021,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncAll,
         resetDemoData,
         activeTeacherId,
-        setActiveTeacherId,
-        demoParentId,
-        setDemoParentId,
+        parentId,
         userName,
         canAccessClass,
         addRecord,

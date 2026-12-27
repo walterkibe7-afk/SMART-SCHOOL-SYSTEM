@@ -11,6 +11,7 @@ import {
   Modal,
   PageHeader,
   StatusLabel,
+  inputClass,
 } from '../../components/ui';
 
 type Lang = 'en' | 'sw';
@@ -69,11 +70,16 @@ const COPY = {
 };
 
 export const ParentPortal: React.FC = () => {
-  const { state, demoParentId, sendStkPushMock } = useSchool();
+  const { state, role, parentId, sendStkPushMock } = useSchool();
+  // An Admin picks whose portal to preview; a parent only ever gets their own.
+  const [previewId, setPreviewId] = useState('');
   const [lang, setLang] = useState<Lang>('en');
   const t = COPY[lang];
 
-  const parent = state.guardians.find((g) => g.id === demoParentId) ?? state.guardians[0];
+  const parent =
+    role === 'Admin'
+      ? state.guardians.find((g) => g.id === previewId) ?? state.guardians[0]
+      : state.guardians.find((g) => g.id === parentId);
   const children = useMemo(
     () => state.students.filter((s) => s.guardianId === parent?.id),
     [state.students, parent?.id],
@@ -85,8 +91,19 @@ export const ParentPortal: React.FC = () => {
   const [payOpen, setPayOpen] = useState(false);
   const [payReceipt, setPayReceipt] = useState('');
 
+  const preview = role === 'Admin' && state.guardians.length > 0 && (
+    <select aria-label="Preview as parent" value={parent?.id} onChange={(e) => setPreviewId(e.target.value)} className={inputClass}>
+      {state.guardians.map((g) => <option key={g.id} value={g.id}>Preview as {g.name}</option>)}
+    </select>
+  );
+
   if (!parent || !child) {
-    return <p className="max-w-3xl mx-auto text-sm text-slate-600">No children are linked to this account yet.</p>;
+    return (
+      <div className="max-w-3xl mx-auto space-y-4">
+        {preview}
+        <p className="text-sm text-slate-600">No children are linked to this account yet.</p>
+      </div>
+    );
   }
 
   const receipts = state.payments.filter((p) => p.matchedStudentId === child.id);
@@ -138,6 +155,8 @@ export const ParentPortal: React.FC = () => {
           </div>
         }
       />
+
+      {preview}
 
       {/* Child Switcher */}
       <div className="space-y-2">

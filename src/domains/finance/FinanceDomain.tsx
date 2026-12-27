@@ -7,6 +7,7 @@ import {
   getTodayISO,
   useSchool,
 } from '../../data/schoolData';
+import { useAuth } from '../../auth';
 import {
   Button,
   Field,
@@ -22,6 +23,7 @@ import {
 type FinTab = 'payments' | 'unmatched' | 'balances' | 'invoices' | 'structures' | 'expenses';
 
 export const FinanceDomain: React.FC = () => {
+  const { account } = useAuth();
   const { state, role, matchPayment, sendStkPushMock, addExpense } = useSchool();
   const [tab, setTab] = useState<FinTab>('payments');
   const [query, setQuery] = useState('');
@@ -75,7 +77,7 @@ export const FinanceDomain: React.FC = () => {
       vendor: expVendor.trim(),
       amountKES: amt,
       date: getTodayISO(),
-      requestedBy: role === 'Admin' ? 'Beatrice Mwangi' : 'David Njoroge',
+      requestedBy: account.name,
     });
     setExpTitle('');
     setExpVendor('');

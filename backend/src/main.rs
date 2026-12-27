@@ -1,12 +1,22 @@
-use school_api::{app, logger::Logger, AppState, Check, Ping};
+use school_api::{app, auth, logger::Logger, password, users, AppState, Check, Ping};
 use serde_json::json;
 use sqlx::postgres::PgPoolOptions;
-use std::{env, sync::Arc, time::Duration};
+use school_api::error::Error;
+use std::{env, io::Write, sync::Arc, time::Duration};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 async fn main() {
+    let command = env::args().nth(1);
+    if let Some(command) = command {
+        if let Err(message) = account_command(&command).await {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let logger = Arc::new(Logger::new(env::var("LOG_DIR").unwrap_or_else(|_| "logs".into())).expect("log folder"));
 
     let panic_logger = logger.clone();
@@ -20,17 +30,87 @@ async fn main() {
     }
 }
 
-async fn run(logger: Arc<Logger>) -> Result<(), String> {
+async fn database() -> Result<sqlx::PgPool, String> {
     let database_url = env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set")?;
-    let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
-    let address = env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3001".into());
-
     let pool = PgPoolOptions::new()
         .acquire_timeout(TIMEOUT)
         .connect_lazy(&database_url)
         .map_err(|e| e.to_string())?;
     migrate(&pool).await?;
+    Ok(pool)
+}
+
+fn ask(question: &str) -> Result<String, String> {
+    print!("{question}: ");
+    std::io::stdout().flush().map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+    Ok(answer.trim().to_owned())
+}
+
+fn explain(error: Error) -> String {
+    match error {
+        Error::Rejected(_, message) => message.to_owned(),
+        Error::Internal(message) => message,
+    }
+}
+
+/// Commands run by hand on the server.
+async fn account_command(command: &str) -> Result<(), String> {
+    match command {
+        // Asks for everything, so no password is stored in code or shell history.
+        "create-admin" => {
+            let username = ask("Admin email or phone number")?;
+            let name = ask("Full name")?;
+            let first = rpassword::prompt_password("Password (8 or more characters): ").map_err(|e| e.to_string())?;
+            let second = rpassword::prompt_password("Password again: ").map_err(|e| e.to_string())?;
+            if first != second {
+                return Err("The passwords do not match.".into());
+            }
+            let pool = database().await?;
+            users::create(&pool, &username, &name, "Admin", first, false).await.map_err(explain)?;
+            println!("Admin account created for {}.", auth::normalise_username(&username));
+            Ok(())
+        }
+        // One local test account per role, all with the password in DEV_ACCOUNT_PASSWORD.
+        "dev-accounts" => {
+            if secure_cookie() {
+                return Err("Not on a live server.".into());
+            }
+            let shared = env::var("DEV_ACCOUNT_PASSWORD").map_err(|_| "DEV_ACCOUNT_PASSWORD is not set")?;
+            if !password::acceptable(&shared) {
+                return Err("DEV_ACCOUNT_PASSWORD must be 8 to 128 characters.".into());
+            }
+            let pool = database().await?;
+            for role in users::ROLES {
+                let username = if role == "Parent" {
+                    "+254700000000".to_owned()
+                } else {
+                    format!("{}@dev.test", role.to_lowercase().replace(' ', "."))
+                };
+                match users::create(&pool, &username, &format!("Test {role}"), role, shared.clone(), false).await {
+                    Ok(_) => println!("Created {username}"),
+                    Err(Error::Rejected(_, message)) => println!("{username}: {message}"),
+                    Err(error) => return Err(explain(error)),
+                }
+            }
+            Ok(())
+        }
+        _ => Err("Commands: create-admin, dev-accounts".into()),
+    }
+}
+
+fn secure_cookie() -> bool {
+    env::var("COOKIE_SECURE").is_ok_and(|v| v == "true")
+}
+
+async fn run(logger: Arc<Logger>) -> Result<(), String> {
+    let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
+    let address = env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3001".into());
+
+    let pool = database().await?;
     let redis = redis::Client::open(redis_url).map_err(|e| e.to_string())?;
+    let (db, sessions) = (pool.clone(), redis.clone());
 
     let database: Ping = Arc::new(move || -> Check {
         let pool = pool.clone();
@@ -55,7 +135,7 @@ async fn run(logger: Arc<Logger>) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&address).await.map_err(|e| e.to_string())?;
     logger.log("info", "server_started", json!({ "address": address }));
     println!("API listening on {address}");
-    axum::serve(listener, app(AppState { database, cache, logger }))
+    axum::serve(listener, app(AppState { database, cache, logger, db, redis: sessions, secure_cookie: secure_cookie() }))
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| e.to_string())

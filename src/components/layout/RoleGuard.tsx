@@ -25,7 +25,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ path, allowedRoles, childr
         </div>
         <h2 className="mt-4 text-xl font-semibold text-[#0C1C33]">Restricted view</h2>
         <p className="mt-2 text-sm text-slate-600">
-          Your current role (<span className="font-medium text-slate-900">{role}</span>) does not have access to this module. Use the role switcher in the top bar to switch accounts.
+          Your current role (<span className="font-medium text-slate-900">{role}</span>) does not have access to this module. Ask an Admin if you need it.
         </p>
         <div className="mt-5 flex justify-center">
           <Link to={home}>

@@ -1,11 +1,15 @@
+pub mod auth;
+pub mod error;
 pub mod logger;
+pub mod password;
+pub mod users;
 
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use logger::Logger;
@@ -22,12 +26,31 @@ pub struct AppState {
     pub database: Ping,
     pub cache: Ping,
     pub logger: Arc<Logger>,
+    pub db: sqlx::PgPool,
+    pub redis: redis::Client,
+    /// Set when the app is served over HTTPS.
+    pub secure_cookie: bool,
 }
 
 pub fn app(state: AppState) -> Router {
-    Router::new()
+    let admin = Router::new()
+        .route("/api/users", get(users::list).post(users::add))
+        .route("/api/users/{id}", patch(users::update))
+        .layer(middleware::from_fn(auth::require_admin));
+    // Anything added here needs a session. Routes open to everyone go in `public`.
+    let signed_in = Router::new()
+        .route("/api/auth/me", get(auth::me))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/password", post(auth::change_password))
+        .merge(admin)
+        .layer(middleware::from_fn_with_state(state.clone(), auth::require_session));
+    let public = Router::new()
         .route("/api/health", get(health))
         .route("/api/logs", post(browser_logs))
+        .route("/api/auth/login", post(auth::login));
+    public
+        .merge(signed_in)
+        .layer(middleware::from_fn(auth::same_origin))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), log_request))
         .with_state(state)
@@ -39,6 +62,9 @@ async fn log_request(State(state): State<AppState>, req: Request, next: Next) ->
     let method = req.method().to_string();
     let path = req.uri().path().to_owned();
     let response = next.run(req).await;
+    if let Some(error::Detail(message)) = response.extensions().get() {
+        state.logger.log("error", "request_failed", json!({ "path": &path, "message": message }));
+    }
     let status = response.status().as_u16();
     if path != "/api/logs" || status >= 400 {
         let level = match status {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   ClipboardCheck,
@@ -20,14 +20,16 @@ import {
   Wifi,
   WifiOff,
   RotateCcw,
+  KeyRound,
+  UserCog,
 } from 'lucide-react';
 import {
-  ALL_ROLES,
   ROLE_HOME,
   ROLE_ROUTES,
-  UserRole,
   useSchool,
 } from '../../data/schoolData';
+import { PasswordForm, useAuth } from '../../auth';
+import { Modal } from '../ui';
 
 interface NavItem {
   path: string;
@@ -49,31 +51,19 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/uniform', label: 'Uniform', icon: Shirt, group: 'Resources' },
   { path: '/books', label: 'Books', icon: BookOpen, group: 'Resources' },
   { path: '/library', label: 'Library', icon: Library, group: 'Resources' },
+  { path: '/accounts', label: 'Accounts', icon: UserCog, group: 'Portal' },
   { path: '/audit', label: 'Audit Log', icon: History, group: 'Portal' },
   { path: '/parent', label: 'Parent Portal', icon: HeartHandshake, group: 'Portal' },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const {
-    state, role, setRole, isOffline, setIsOffline, pendingSyncCount, resetDemoData,
-    userName, activeTeacherId, setActiveTeacherId, demoParentId, setDemoParentId,
-  } = useSchool();
-  // Stands in for login: which teacher or parent is using the app
-  const people = role === 'Teacher' ? state.teachers : role === 'Parent' ? state.guardians : [];
+  const { role, isOffline, setIsOffline, pendingSyncCount, resetDemoData, userName } = useSchool();
+  const { signOut } = useAuth();
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
-  const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const visibleNav = NAV_ITEMS.filter((item) => ROLE_ROUTES[role].includes(item.path));
-
-  const handleRoleChange = (nextRole: UserRole) => {
-    setRole(nextRole);
-    setMobileMenuOpen(false);
-    const allowed = ROLE_ROUTES[nextRole];
-    if (!allowed.includes(location.pathname)) {
-      navigate(ROLE_HOME[nextRole]);
-    }
-  };
 
   const renderNavLinks = (onItemClick?: () => void) => {
     const groups: NavItem['group'][] = ['Core', 'Operations', 'Resources', 'Portal'];
@@ -156,35 +146,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <span className="hidden sm:inline">{isOffline ? 'Offline' : 'Online'}</span>
           </button>
 
-          {people.length > 0 && (
-            <select
-              aria-label={`Signed in ${role}`}
-              value={role === 'Teacher' ? activeTeacherId : demoParentId}
-              onChange={(e) =>
-                role === 'Teacher' ? setActiveTeacherId(e.target.value) : setDemoParentId(e.target.value)
-              }
-              className="min-h-[40px] max-w-[110px] sm:max-w-[200px] px-2 bg-white border border-slate-300 rounded-lg text-[13px] font-medium cursor-pointer"
-            >
-              {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          )}
-
-          <label className="flex items-center gap-2 shrink-0">
-            <span className="sr-only">Switch demo role</span>
-            <select
-              value={role}
-              onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-              className="min-h-[40px] pl-3 pr-7 py-1.5 bg-[#F6F7F9] border border-slate-300 rounded-lg text-[13px] font-medium text-[#0C1C33] cursor-pointer focus:border-[#1B3A61] focus:outline-none max-w-[165px] sm:max-w-none"
-            >
-              {ALL_ROLES.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </select>
-          </label>
+          <span className="hidden sm:inline text-[13px] font-medium text-[#0C1C33] max-w-[220px] truncate">{userName}</span>
+          <button
+            type="button"
+            onClick={() => setPasswordOpen(true)}
+            aria-label="Change password"
+            title="Change password"
+            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void signOut().catch((e) => window.alert(e.message))}
+            className="min-h-[40px] px-3 rounded-lg border border-slate-300 text-[13px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            Sign out
+          </button>
         </div>
       </header>
+
+      <Modal open={passwordOpen} onClose={() => setPasswordOpen(false)} title="Change password">
+        <PasswordForm onDone={() => setPasswordOpen(false)} onCancel={() => setPasswordOpen(false)} cancelLabel="Cancel" />
+      </Modal>
 
       {/* Offline Banner */}
       {isOffline && (
@@ -222,14 +206,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </p>
                 <p className="text-[12px] text-slate-500">Term 3 · 2026 · Nairobi</p>
               </div>
-              <button
+              {role === 'Admin' && <button
                 type="button"
                 onClick={resetDemoData}
                 className="w-full flex items-center gap-2 px-2 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0C1C33] hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Clear all data</span>
-              </button>
+              </button>}
             </div>
           </aside>
         )}
@@ -256,7 +240,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
               <div className="flex-1">{renderNavLinks(() => setMobileMenuOpen(false))}</div>
-              <button
+              {role === 'Admin' && <button
                 type="button"
                 onClick={() => {
                   resetDemoData();
@@ -266,7 +250,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Clear all data</span>
-              </button>
+              </button>}
             </div>
           </div>
         )}

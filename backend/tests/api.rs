@@ -25,7 +25,11 @@ fn ping(result: Result<(), String>) -> Ping {
 fn server(name: &str, database: Result<(), String>, cache: Result<(), String>) -> (Router, PathBuf) {
     let dir = temp_dir(name);
     let logger = Arc::new(Logger::new(&dir).unwrap());
-    (app(AppState { database: ping(database), cache: ping(cache), logger }), dir)
+    // These tests never reach the real services, so the addresses lead nowhere.
+    let db = sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+    let redis = redis::Client::open("redis://127.0.0.1:1").unwrap();
+    let state = AppState { database: ping(database), cache: ping(cache), logger, db, redis, secure_cookie: false };
+    (app(state), dir)
 }
 
 fn logged(dir: &PathBuf) -> String {

@@ -1,5 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ActivityLog } from './ActivityLog';
+import { AuthGate } from './auth';
+import { AccountsPage } from './domains/admin/AccountsPage';
 import { ROLE_HOME, SchoolProvider, useSchool } from './data/schoolData';
 import { AppShell } from './components/layout/AppShell';
 import { RoleGuard } from './components/layout/RoleGuard';
@@ -26,120 +28,130 @@ function HomeRedirect() {
 
 export default function App() {
   return (
-    <SchoolProvider>
-      <BrowserRouter>
-        <ActivityLog />
-        <AppShell>
-          <Routes>
-            <Route path="/" element={<HomeRedirect />} />
-            <Route
-              path="/audit"
-              element={
-                <RoleGuard path="/audit" allowedRoles={['Admin']}>
-                  <AuditLogPage />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/registration"
-              element={
-                <RoleGuard path="/registration">
-                  <RegistrationModule />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/finance"
-              element={
-                <RoleGuard path="/finance">
-                  <FinanceDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/teachers"
-              element={
-                <RoleGuard path="/teachers">
-                  <TeachersDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/transport"
-              element={
-                <RoleGuard path="/transport">
-                  <TransportDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/students"
-              element={
-                <RoleGuard path="/students">
-                  <StudentsDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/kitchen"
-              element={
-                <RoleGuard path="/kitchen">
-                  <KitchenDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/sports"
-              element={
-                <RoleGuard path="/sports">
-                  <SportsDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/uniform"
-              element={
-                <RoleGuard path="/uniform">
-                  <UniformDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/books"
-              element={
-                <RoleGuard path="/books">
-                  <BooksDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/library"
-              element={
-                <RoleGuard path="/library">
-                  <LibraryDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/exams"
-              element={
-                <RoleGuard path="/exams">
-                  <ExamsDomain />
-                </RoleGuard>
-              }
-            />
-            <Route
-              path="/parent"
-              element={
-                <RoleGuard path="/parent">
-                  <ParentPortal />
-                </RoleGuard>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </AppShell>
-      </BrowserRouter>
-    </SchoolProvider>
+    <AuthGate>
+      <SchoolProvider>
+        <BrowserRouter>
+          <ActivityLog />
+          <AppShell>
+            <Routes>
+              <Route path="/" element={<HomeRedirect />} />
+              <Route
+                path="/accounts"
+                element={
+                  <RoleGuard path="/accounts" allowedRoles={['Admin']}>
+                    <AccountsPage />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/audit"
+                element={
+                  <RoleGuard path="/audit" allowedRoles={['Admin']}>
+                    <AuditLogPage />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/registration"
+                element={
+                  <RoleGuard path="/registration">
+                    <RegistrationModule />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/finance"
+                element={
+                  <RoleGuard path="/finance">
+                    <FinanceDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/teachers"
+                element={
+                  <RoleGuard path="/teachers">
+                    <TeachersDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/transport"
+                element={
+                  <RoleGuard path="/transport">
+                    <TransportDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/students"
+                element={
+                  <RoleGuard path="/students">
+                    <StudentsDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/kitchen"
+                element={
+                  <RoleGuard path="/kitchen">
+                    <KitchenDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/sports"
+                element={
+                  <RoleGuard path="/sports">
+                    <SportsDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/uniform"
+                element={
+                  <RoleGuard path="/uniform">
+                    <UniformDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/books"
+                element={
+                  <RoleGuard path="/books">
+                    <BooksDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/library"
+                element={
+                  <RoleGuard path="/library">
+                    <LibraryDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/exams"
+                element={
+                  <RoleGuard path="/exams">
+                    <ExamsDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/parent"
+                element={
+                  <RoleGuard path="/parent">
+                    <ParentPortal />
+                  </RoleGuard>
+                }
+              />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </AppShell>
+        </BrowserRouter>
+      </SchoolProvider>
+    </AuthGate>
   );
 }

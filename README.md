@@ -4,7 +4,7 @@ A mobile-first, front-end only web app for a private Kenyan school (Grades 1–6
 
 ## Running locally
 
-Needs only [Podman](https://podman.io) with its machine started (`podman machine start`). Packages are installed inside the containers, so Bun, Node and Rust do not need to be installed. The script uses Windows PowerShell.
+Needs only [Podman](https://podman.io) (`winget install RedHat.Podman`, then restart the computer). The script sets up and starts Podman's Linux machine itself; the first run needs an internet connection. Packages are installed inside the containers, so Bun, Node and Rust do not need to be installed. The script uses Windows PowerShell.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\app.ps1
@@ -18,9 +18,23 @@ This builds and starts PostgreSQL, Redis, the Rust API (http://127.0.0.1:3001) a
 powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -Stop
 ```
 
-Add `-Test` to run the Rust tests. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
+## Signing in
 
-The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
+The app asks everyone to sign in. With it running, create the first Admin (it asks for an email or phone number, a name and a password):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -CreateAdmin
+```
+
+The Admin creates all other accounts on the **Accounts** screen. The app cannot create or promote an Admin: for another one, run the same command again. Do not give parents accounts yet: school records are still stored in each browser. See [docs/login-plan.md](docs/login-plan.md).
+
+A teacher or parent account shows the records of the teacher or guardian with the same email or phone number.
+
+For testing on your own machine, `-DevAccounts` creates one account per role (such as `teacher@dev.test`; the parent is `+254700000000`). Their shared password is `DEV_ACCOUNT_PASSWORD` in `.env`.
+
+Add `-Test` to run the Rust tests, which use temporary PostgreSQL and Redis containers. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
+
+The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). Accounts are in the database; the school records are not yet.
 
 ## Logs
 
@@ -52,8 +66,8 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 ## What Is Mocked (No Backend / No External API Calls)
 
 1. **Persistence & Sync**: State is stored in `localStorage` (`mlimani_ridge_sms_v2`) rather than a remote database. The **Offline** toggle in the top bar simulates offline mode, queuing class registers and SMS messages locally until reconnected.
-2. **Authentication & Roles**: The top-bar role switcher stands in for login/SSO. For Teacher and Parent, a second list picks which person is using the app. A teacher reaches only their assigned classes, and a parent sees only the children linked to them. These checks run in the browser only.
+2. **Access to records**: Sign-in is real, but the records are not yet on the server, so which screens and records a role sees is still checked in the browser only.
 3. **M-Pesa Paybill & STK Push**: Paybill `408210` payments, unmatched queue, and the **STK Push request** button are simulated locally with generated receipt codes—no Safaricom Daraja API calls are made.
 4. **SMS Gateway**: Sending messages logs them locally as `Delivered` (or `Queued offline`) without calling an SMS provider.
 5. **KEMIS Portal**: UPI records and verification notes are stored locally without connecting to the Ministry of Education KEMIS/NEMIS API.
-6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. Use **Clear all data** in the sidebar to return to that empty state.
+6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. An Admin can use **Clear all data** in the sidebar to return to that empty state.
