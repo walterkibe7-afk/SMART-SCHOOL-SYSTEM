@@ -211,7 +211,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="w-full flex items-center gap-2 px-2 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0C1C33] hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset demo data</span>
+                <span>Clear all data</span>
               </button>
             </div>
           </aside>
@@ -248,7 +248,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="mt-4 flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium text-slate-600 border border-slate-200 rounded-lg cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Reset demo data</span>
+                <span>Clear all data</span>
               </button>
             </div>
           </div>

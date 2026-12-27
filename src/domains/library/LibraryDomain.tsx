@@ -17,8 +17,8 @@ export const LibraryDomain: React.FC = () => {
   const { state, borrowLibraryBook, returnLibraryBook } = useSchool();
   const [tab, setTab] = useState<Tab>('catalogue');
   const [loanOpen, setLoanOpen] = useState(false);
-  const [bookId, setBookId] = useState(state.libraryBooks[0].id);
-  const [adm, setAdm] = useState('MR-2026-001');
+  const [bookId, setBookId] = useState(state.libraryBooks[0]?.id ?? '');
+  const [adm, setAdm] = useState('');
 
   const overdue = state.libraryLoans.filter((l) => l.status === 'Overdue');
   const activeLoans = state.libraryLoans.filter((l) => l.status !== 'Returned');

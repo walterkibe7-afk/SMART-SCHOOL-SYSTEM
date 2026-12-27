@@ -29,8 +29,8 @@ export const StudentsDomain: React.FC = () => {
   const [selectedStudent, setSelectedStudent] = useState<Student | null>(null);
 
   const [smsOpen, setSmsOpen] = useState(false);
-  const [smsToName, setSmsToName] = useState('Grace Wanjiku Kamau');
-  const [smsPhone, setSmsPhone] = useState('+254 722 456 789');
+  const [smsToName, setSmsToName] = useState('');
+  const [smsPhone, setSmsPhone] = useState('');
   const [smsCat, setSmsCat] = useState<SmsMessage['category']>('General');
   const [smsBody, setSmsBody] = useState('');
 

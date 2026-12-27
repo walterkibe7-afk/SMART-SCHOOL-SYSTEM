@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { ActivityLog } from './ActivityLog';
 import { ROLE_HOME, SchoolProvider, useSchool } from './data/schoolData';
 import { AppShell } from './components/layout/AppShell';
 import { RoleGuard } from './components/layout/RoleGuard';
@@ -27,6 +28,7 @@ export default function App() {
   return (
     <SchoolProvider>
       <BrowserRouter>
+        <ActivityLog />
         <AppShell>
           <Routes>
             <Route path="/" element={<HomeRedirect />} />

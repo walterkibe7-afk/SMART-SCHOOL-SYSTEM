@@ -24,9 +24,9 @@ export const TransportDomain: React.FC = () => {
   const { state, addTripLog, updateBusExpiry } = useSchool();
   const [tab, setTab] = useState<Tab>('buses');
   const [tripOpen, setTripOpen] = useState(false);
-  const [busId, setBusId] = useState(state.buses[0].id);
+  const [busId, setBusId] = useState(state.buses[0]?.id ?? '');
   const [shift, setShift] = useState<'Morning' | 'Evening'>('Morning');
-  const [carried, setCarried] = useState('27');
+  const [carried, setCarried] = useState('');
   const [note, setNote] = useState('');
 
   const expiringSoon = state.buses.filter(

@@ -17,8 +17,8 @@ export const UniformDomain: React.FC = () => {
   const { state, issueUniform, restockUniform } = useSchool();
   const [tab, setTab] = useState<Tab>('stock');
   const [issueOpen, setIssueOpen] = useState(false);
-  const [itemId, setItemId] = useState(state.uniformItems[0].id);
-  const [adm, setAdm] = useState('MR-2026-001');
+  const [itemId, setItemId] = useState(state.uniformItems[0]?.id ?? '');
+  const [adm, setAdm] = useState('');
   const [qty, setQty] = useState('1');
   const [payStatus, setPayStatus] = useState<'Paid' | 'Billed to fee'>('Paid');
 

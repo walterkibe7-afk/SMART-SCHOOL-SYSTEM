@@ -17,9 +17,9 @@ export const KitchenDomain: React.FC = () => {
   const { state, logMealCount, adjustKitchenStock } = useSchool();
   const [tab, setTab] = useState<Tab>('menu');
   const [mealOpen, setMealOpen] = useState(false);
-  const [planned, setPlanned] = useState('122');
-  const [served, setServed] = useState('119');
-  const [staff, setStaff] = useState('18');
+  const [planned, setPlanned] = useState('');
+  const [served, setServed] = useState('');
+  const [staff, setStaff] = useState('');
   const [note, setNote] = useState('');
 
   const lowStock = state.kitchenStock.filter((k) => k.quantity <= k.reorderLevel);

@@ -17,8 +17,8 @@ export const BooksDomain: React.FC = () => {
   const { state, issueTextbook, returnTextbook } = useSchool();
   const [tab, setTab] = useState<Tab>('stock');
   const [open, setOpen] = useState(false);
-  const [bookId, setBookId] = useState(state.textbooks[0].id);
-  const [adm, setAdm] = useState('MR-2026-001');
+  const [bookId, setBookId] = useState(state.textbooks[0]?.id ?? '');
+  const [adm, setAdm] = useState('');
 
   const totalCopies = state.textbooks.reduce((a, b) => a + b.totalCopies, 0);
   const issuedCopies = state.textbooks.reduce((a, b) => a + b.issuedCopies, 0);

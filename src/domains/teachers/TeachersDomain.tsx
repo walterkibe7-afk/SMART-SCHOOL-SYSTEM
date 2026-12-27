@@ -24,7 +24,7 @@ export const TeachersDomain: React.FC = () => {
   const [tab, setTab] = useState<Tab>('profiles');
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
   const [leaveModal, setLeaveModal] = useState(false);
-  const [lvTeacherId, setLvTeacherId] = useState(state.teachers[0].id);
+  const [lvTeacherId, setLvTeacherId] = useState(state.teachers[0]?.id ?? '');
   const [lvType, setLvType] = useState<'Sick' | 'Personal' | 'Workshop' | 'Compassionate'>('Personal');
   const [lvStart, setLvStart] = useState(addDaysISO(getTodayISO(), 2));
   const [lvEnd, setLvEnd] = useState(addDaysISO(getTodayISO(), 3));

@@ -2,25 +2,52 @@
 
 A mobile-first, front-end only web app for a private Kenyan school (Grades 1–6, Blue and Yellow streams), built with React, TypeScript, Tailwind CSS, and `react-router-dom`.
 
+## Running locally
+
+Needs [Bun](https://bun.sh) and [Podman](https://podman.io) with its machine started (`podman machine start`). The database script uses Windows PowerShell.
+
+```powershell
+bun install
+bun run db:start     # PostgreSQL container, writes DATABASE_URL to .env
+bun run db:migrate
+bun run dev:server   # API on http://127.0.0.1:3001
+bun run dev          # app on http://localhost:3000 (second terminal)
+```
+
+`bun run lint` type-checks and `bun run test` runs the server tests. The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
+
+## Logs
+
+The API server writes `logs/app-YYYY-MM-DD.log`, one JSON object per line. Nothing is shown in the app.
+
+It records server starts, crashes and API requests, plus what the browser reports: errors, page visits and action names. It leaves out names, phone numbers and request bodies, although an error message could contain them. Files are deleted after 14 days (checked when the server starts) and are not committed to Git.
+
+The server (`bun run dev:server`) must be running. Browser entries sent while it is down are lost.
+
+```powershell
+Get-Content logs\app-*.log -Tail 50                        # latest entries
+Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
+```
+
 ## Architecture
 
-- **Single data layer (`src/data/schoolData.ts`)**: All TypeScript types, Kenyan seed data (~122 students across Grade 1–6), formatters (`KES`, `DD/MM/YYYY`, `Africa/Nairobi`), offline queue logic, audit logging, and React Context state live in one file so a real backend API can replace it later.
+- **Single data layer (`src/data/schoolData.ts`)**: All TypeScript types, formatters (`KES`, `DD/MM/YYYY`, `Africa/Nairobi`), offline queue logic, audit logging, and React Context state live in one file so a real backend API can replace it later.
 - **One folder per domain (`src/domains/*`)**: `admin`, `registration`, `finance`, `teachers`, `transport`, `students`, `kitchen`, `sports`, `uniform`, `books`, `library`, `exams`, and `parent`.
 - **Shared UI (`src/components/ui`)**: Reusable touch-friendly components designed for fast loading and calm contrast (`>= 44px` mobile hit targets).
 - **Role-based route guards (`src/components/layout/RoleGuard.tsx`)**: Enforces screen and navigation visibility across all 11 roles (`Admin`, `Registrar`, `Teacher`, `Bursar`, `Exams officer`, `Transport officer`, `Kitchen manager`, `Sports master`, `Store keeper`, `Librarian`, `Parent`).
 
 ## Class Registration Highlights
 
-- **Registrar Admissions**: Name + grade + passed interview confirmation. Displays stream capacities and auto-assigns the stream with fewer active students. Grade 2 is seeded full (`10/10` Blue, `10/10` Yellow) to demonstrate the **"No spots"** overflow decision workflow.
+- **Registrar Admissions**: Name + grade + passed interview confirmation. Displays stream capacities and auto-assigns the stream with fewer active students. A full grade shows the **"No spots"** overflow decision.
 - **Strict Class Records**: Uses `toClassRecord()` to expose **only** admission number, name, grade and stream, year and term, and status (`Active`, `Transferred out`, `Withdrawn`).
-- **Teacher Class Register**: Teachers only see their assigned classes (demo teacher Mary Akinyi is assigned Grade 1 Blue and Grade 2 Yellow). Same-day edits are allowed; earlier registers are locked to Admin and require a written correction reason.
+- **Teacher Class Register**: Teachers only see their assigned classes. Same-day edits are allowed; earlier registers are locked to Admin and require a written correction reason.
 - **KEMIS Tab (Registrar & Admin only)**: Tracks UPI, KEMIS status (`Not registered`, `Registered`, `Needs fixing`), date registered, notes, and a missing-UPI checklist.
 
 ## What Is Mocked (No Backend / No External API Calls)
 
-1. **Persistence & Sync**: State is stored in `localStorage` (`mlimani_ridge_sms_v1`) rather than a remote database. The **Offline** toggle in the top bar simulates offline mode, queuing class registers and SMS messages locally until reconnected.
-2. **Authentication & Roles**: The top-bar role switcher stands in for login/SSO. The Parent Portal defaults to demo parent **Grace Wanjiku Kamau** (`Brian Kamau` in Grade 1 Blue and `Stacy Wanjiku` in Grade 4 Yellow).
+1. **Persistence & Sync**: State is stored in `localStorage` (`mlimani_ridge_sms_v2`) rather than a remote database. The **Offline** toggle in the top bar simulates offline mode, queuing class registers and SMS messages locally until reconnected.
+2. **Authentication & Roles**: The top-bar role switcher stands in for login/SSO. The Parent Portal is empty until parent accounts exist.
 3. **M-Pesa Paybill & STK Push**: Paybill `408210` payments, unmatched queue, and the **STK Push request** button are simulated locally with generated receipt codes—no Safaricom Daraja API calls are made.
 4. **SMS Gateway**: Sending messages logs them locally as `Delivered` (or `Queued offline`) without calling an SMS provider.
 5. **KEMIS Portal**: UPI records and verification notes are stored locally without connecting to the Ministry of Education KEMIS/NEMIS API.
-6. **Seed Data**: ~122 realistic Kenyan students, 10 teachers, 4 buses/routes, menus, uniform items, textbooks, library loans, exams, and audit history are generated deterministically inside `src/data/schoolData.ts`. Use **Reset demo data** in the sidebar to restore initial seed values.
+6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Use **Clear all data** in the sidebar to return to that empty state.

@@ -26,7 +26,7 @@ export const ExamsDomain: React.FC = () => {
   const [system, setSystem] = useState<GradingSystem>('CBC');
   const [selectedSubject, setSelectedSubject] = useState('English');
   const [selectedClass, setSelectedClass] = useState('4-Yellow');
-  const [reportStudentId, setReportStudentId] = useState('stu-1');
+  const [reportStudentId, setReportStudentId] = useState('');
 
   const missingCount = state.examMarks.filter((m) => m.score === null).length;
 
@@ -40,8 +40,8 @@ export const ExamsDomain: React.FC = () => {
 
   const reportStudent = state.students.find((s) => s.id === reportStudentId) ?? state.students[0];
   const reportMarks = useMemo(
-    () => state.examMarks.filter((m) => m.studentId === reportStudent.id),
-    [state.examMarks, reportStudent.id],
+    () => state.examMarks.filter((m) => m.studentId === reportStudent?.id),
+    [state.examMarks, reportStudent?.id],
   );
   const validScores = reportMarks.filter((m) => m.score !== null).map((m) => m.score as number);
   const reportAvg = validScores.length > 0 ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length) : null;
@@ -187,7 +187,11 @@ export const ExamsDomain: React.FC = () => {
         </div>
       )}
 
-      {tab === 'report' && (
+      {tab === 'report' && !reportStudent && (
+        <p className="text-sm text-slate-600">No students yet.</p>
+      )}
+
+      {tab === 'report' && reportStudent && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <select

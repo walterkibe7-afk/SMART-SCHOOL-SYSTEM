@@ -28,14 +28,14 @@ export const FinanceDomain: React.FC = () => {
 
   // STK Push modal
   const [stkOpen, setStkOpen] = useState(false);
-  const [stkAdm, setStkAdm] = useState('MR-2026-001');
-  const [stkPhone, setStkPhone] = useState('+254 722 456 789');
-  const [stkAmount, setStkAmount] = useState('8500');
+  const [stkAdm, setStkAdm] = useState('');
+  const [stkPhone, setStkPhone] = useState('');
+  const [stkAmount, setStkAmount] = useState('');
   const [stkResult, setStkResult] = useState('');
 
   // Match unmatched modal
   const [matchingId, setMatchingId] = useState<string | null>(null);
-  const [matchAdm, setMatchAdm] = useState('MR-2026-001');
+  const [matchAdm, setMatchAdm] = useState('');
 
   // Expense modal
   const [expOpen, setExpOpen] = useState(false);

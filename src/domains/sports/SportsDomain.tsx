@@ -17,7 +17,7 @@ export const SportsDomain: React.FC = () => {
   const { state, recordFixtureResult, addFixture } = useSchool();
   const [tab, setTab] = useState<Tab>('teams');
   const [addOpen, setAddOpen] = useState(false);
-  const [teamName, setTeamName] = useState(state.sportsTeams[0].name);
+  const [teamName, setTeamName] = useState(state.sportsTeams[0]?.name ?? '');
   const [opponent, setOpponent] = useState('');
   const [venue, setVenue] = useState('Mlimani Field A');
   const [date, setDate] = useState(addDaysISO(getTodayISO(), 7));

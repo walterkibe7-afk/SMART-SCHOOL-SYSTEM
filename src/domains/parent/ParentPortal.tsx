@@ -75,8 +75,8 @@ export const ParentPortal: React.FC = () => {
 
   const parent = state.guardians.find((g) => g.id === demoParentId) ?? state.guardians[0];
   const children = useMemo(
-    () => state.students.filter((s) => s.guardianId === parent.id),
-    [state.students, parent.id],
+    () => state.students.filter((s) => s.guardianId === parent?.id),
+    [state.students, parent?.id],
   );
 
   const [selectedChildId, setSelectedChildId] = useState(children[0]?.id ?? '');
@@ -85,7 +85,9 @@ export const ParentPortal: React.FC = () => {
   const [payOpen, setPayOpen] = useState(false);
   const [payReceipt, setPayReceipt] = useState('');
 
-  if (!child) return null;
+  if (!parent || !child) {
+    return <p className="max-w-3xl mx-auto text-sm text-slate-600">No children are linked to this account yet.</p>;
+  }
 
   const receipts = state.payments.filter((p) => p.matchedStudentId === child.id);
   const childMarks = state.examMarks.filter((m) => m.studentId === child.id);
@@ -231,7 +233,7 @@ export const ParentPortal: React.FC = () => {
         <div className="grid grid-cols-3 gap-3">
           <div className="p-3 bg-[#F0FDF4] rounded-lg">
             <p className="text-[12px] text-[#166534]">{t.presentLabel}</p>
-            <p className="font-mono text-xl font-semibold text-[#15803D] mt-0.5">{presentCount || 42}</p>
+            <p className="font-mono text-xl font-semibold text-[#15803D] mt-0.5">{presentCount}</p>
           </div>
           <div className="p-3 bg-[#FFFBEB] rounded-lg">
             <p className="text-[12px] text-[#92400E]">{t.lateLabel}</p>

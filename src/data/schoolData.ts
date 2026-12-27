@@ -653,57 +653,25 @@ export const ROLE_USER_NAME: Record<UserRole, string> = {
 };
 
 // ============================================================================
-// 4. DETERMINISTIC SEED DATA (~122 Students + All 10 Domains)
+// 4. STARTING STATE (no sample records)
 // ============================================================================
 
 const CURRENT_YEAR = 2026;
 const CURRENT_TERM = 'Term 3';
-const TODAY_ISO = getTodayISO();
 
-const BOY_FIRST = [
-  'Brian', 'Kevin', 'Ian', 'Victor', 'Dennis', 'Caleb', 'Daniel', 'Samuel',
-  'Emmanuel', 'Collins', 'Trevor', 'Liam', 'Ryan', 'Mark', 'David', 'Peter',
-  'James', 'Allan', 'Felix', 'George', 'Alex', 'Noah', 'Isaac', 'Joshua',
-  'Baraka', 'Imani', 'Jabari', 'Kipchoge', 'Laban', 'Hassan',
-];
-
-const GIRL_FIRST = [
-  'Stacy', 'Faith', 'Mercy', 'Grace', 'Joy', 'Hope', 'Sharon', 'Ivy',
-  'Winnie', 'Esther', 'Ruth', 'Lydia', 'Naomi', 'Tabitha', 'Diana', 'Carol',
-  'Beatrice', 'Amina', 'Fatuma', 'Zawadi', 'Neema', 'Amani', 'Pendo', 'Talia',
-  'Zuri', 'Brenda', 'Valerie', 'Cynthia', 'Lucy', 'Joyce',
-];
-
-const SURNAMES = [
-  'Kamau', 'Wanjiku', 'Ochieng', 'Otieno', 'Mwangi', 'Akinyi', 'Kiprop', 'Chebet',
-  'Mutua', 'Njoroge', 'Atieno', 'Maina', 'Cheruiyot', 'Muthoni', 'Barasa', 'Nekesa',
-  'Kibet', 'Nyambura', 'Hassan', 'Omolo', 'Achieng', 'Kariuki', 'Waweru', 'Musyoka',
-  'Ndungu', 'Ruto', 'Rotich', 'Wekesa', 'Simiyu', 'Abdullahi', 'Korir', 'Wambui',
-  'Githinji', 'Onyango', 'Makori', 'Karanja', 'Muriithi', 'Koech', 'Naliaka', 'Wafula',
-];
-
-const LOCATIONS = ['Westlands', 'Kilimani', 'Lavington', 'Kileleshwa', 'Karen', 'Syokimau', 'South C', 'Runda'];
-
-// Stream distribution totals 122 students:
-// Grade 1: Blue 14/15, Yellow 12/15 (26) -> Auto-assigns to Yellow
-// Grade 2: Blue 10/10, Yellow 10/10 (20) -> FULL ("No spots" demo!)
-// Grade 3: Blue 11/15, Yellow 10/15 (21)
-// Grade 4: Blue 10/15, Yellow 11/15 (21)
-// Grade 5: Blue 9/15,  Yellow 9/15  (18)
-// Grade 6: Blue 8/12,  Yellow 8/12  (16)
-const STREAM_TARGETS: { grade: GradeLevel; stream: StreamName; count: number; capacity: number; room: string }[] = [
-  { grade: 1, stream: 'Blue', count: 14, capacity: 15, room: 'Block A · 101' },
-  { grade: 1, stream: 'Yellow', count: 12, capacity: 15, room: 'Block A · 102' },
-  { grade: 2, stream: 'Blue', count: 10, capacity: 10, room: 'Block A · 201' },
-  { grade: 2, stream: 'Yellow', count: 10, capacity: 10, room: 'Block A · 202' },
-  { grade: 3, stream: 'Blue', count: 11, capacity: 15, room: 'Block B · 101' },
-  { grade: 3, stream: 'Yellow', count: 10, capacity: 15, room: 'Block B · 102' },
-  { grade: 4, stream: 'Blue', count: 10, capacity: 15, room: 'Block B · 201' },
-  { grade: 4, stream: 'Yellow', count: 11, capacity: 15, room: 'Block B · 202' },
-  { grade: 5, stream: 'Blue', count: 9, capacity: 15, room: 'Block C · 101' },
-  { grade: 5, stream: 'Yellow', count: 9, capacity: 15, room: 'Block C · 102' },
-  { grade: 6, stream: 'Blue', count: 8, capacity: 12, room: 'Block C · 201' },
-  { grade: 6, stream: 'Yellow', count: 8, capacity: 12, room: 'Block C · 202' },
+const STREAM_CONFIG: { grade: GradeLevel; stream: StreamName; capacity: number; room: string }[] = [
+  { grade: 1, stream: 'Blue', capacity: 15, room: 'Block A · 101' },
+  { grade: 1, stream: 'Yellow', capacity: 15, room: 'Block A · 102' },
+  { grade: 2, stream: 'Blue', capacity: 10, room: 'Block A · 201' },
+  { grade: 2, stream: 'Yellow', capacity: 10, room: 'Block A · 202' },
+  { grade: 3, stream: 'Blue', capacity: 15, room: 'Block B · 101' },
+  { grade: 3, stream: 'Yellow', capacity: 15, room: 'Block B · 102' },
+  { grade: 4, stream: 'Blue', capacity: 15, room: 'Block B · 201' },
+  { grade: 4, stream: 'Yellow', capacity: 15, room: 'Block B · 202' },
+  { grade: 5, stream: 'Blue', capacity: 15, room: 'Block C · 101' },
+  { grade: 5, stream: 'Yellow', capacity: 15, room: 'Block C · 102' },
+  { grade: 6, stream: 'Blue', capacity: 12, room: 'Block C · 201' },
+  { grade: 6, stream: 'Yellow', capacity: 12, room: 'Block C · 202' },
 ];
 
 const GRADE_TERM_FEES: Record<GradeLevel, number> = {
@@ -716,399 +684,16 @@ const GRADE_TERM_FEES: Record<GradeLevel, number> = {
 };
 
 function buildSeedState() {
-  const teachers: Teacher[] = [
-    {
-      id: 't1',
-      staffNumber: 'MR-ST-001',
-      name: 'Mary Akinyi',
-      roleTitle: 'Class Teacher · Grade 1 Blue',
-      phone: '+254 712 340 101',
-      email: 'm.akinyi@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-582104',
-      subjects: ['Literacy', 'Numeracy', 'Environmental'],
-      assignedClasses: [
-        { grade: 1, stream: 'Blue' },
-        { grade: 2, stream: 'Yellow' },
-      ],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't2',
-      staffNumber: 'MR-ST-002',
-      name: 'Francis Kariuki',
-      roleTitle: 'Class Teacher · Grade 1 Yellow',
-      phone: '+254 722 410 102',
-      email: 'f.kariuki@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-591032',
-      subjects: ['Mathematics', 'Kiswahili'],
-      assignedClasses: [{ grade: 1, stream: 'Yellow' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't3',
-      staffNumber: 'MR-ST-003',
-      name: 'Grace Nyambura',
-      roleTitle: 'Class Teacher · Grade 2 Blue',
-      phone: '+254 711 552 103',
-      email: 'g.nyambura@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-604218',
-      subjects: ['English', 'Creative Arts'],
-      assignedClasses: [{ grade: 2, stream: 'Blue' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't4',
-      staffNumber: 'MR-ST-004',
-      name: 'James Kiprop',
-      roleTitle: 'Class Teacher · Grade 3 Blue',
-      phone: '+254 720 884 104',
-      email: 'j.kiprop@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-611890',
-      subjects: ['Mathematics', 'Science & Tech'],
-      assignedClasses: [
-        { grade: 3, stream: 'Blue' },
-        { grade: 3, stream: 'Yellow' },
-      ],
-      attendanceToday: 'Late',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't5',
-      staffNumber: 'MR-ST-005',
-      name: 'Lydia Wambui',
-      roleTitle: 'Class Teacher · Grade 4 Blue',
-      phone: '+254 713 209 105',
-      email: 'l.wambui@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-622415',
-      subjects: ['English', 'Social Studies'],
-      assignedClasses: [{ grade: 4, stream: 'Blue' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't6',
-      staffNumber: 'MR-ST-006',
-      name: 'Daniel Omolo',
-      roleTitle: 'Class Teacher · Grade 4 Yellow',
-      phone: '+254 726 731 106',
-      email: 'd.omolo@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-630117',
-      subjects: ['Science & Tech', 'Agriculture'],
-      assignedClasses: [{ grade: 4, stream: 'Yellow' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't7',
-      staffNumber: 'MR-ST-007',
-      name: 'Salma Abdullahi',
-      roleTitle: 'Class Teacher · Grade 5 Blue',
-      phone: '+254 715 903 107',
-      email: 's.abdullahi@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-638501',
-      subjects: ['Kiswahili', 'CRE/IRE'],
-      assignedClasses: [
-        { grade: 5, stream: 'Blue' },
-        { grade: 5, stream: 'Yellow' },
-      ],
-      attendanceToday: 'On Leave',
-      leaveStatus: 'Approved',
-    },
-    {
-      id: 't8',
-      staffNumber: 'MR-ST-008',
-      name: 'Charles Mutua',
-      roleTitle: 'Class Teacher · Grade 6 Blue',
-      phone: '+254 723 118 108',
-      email: 'c.mutua@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-579004',
-      subjects: ['Mathematics', 'Pre-Technical'],
-      assignedClasses: [
-        { grade: 6, stream: 'Blue' },
-        { grade: 6, stream: 'Yellow' },
-      ],
-      attendanceToday: 'Present',
-      leaveStatus: 'Pending',
-    },
-    {
-      id: 't9',
-      staffNumber: 'MR-ST-009',
-      name: 'Faith Cheruiyot',
-      roleTitle: 'Music & Creative Arts',
-      phone: '+254 714 602 109',
-      email: 'f.cheruiyot@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-645221',
-      subjects: ['Music', 'Creative Arts'],
-      assignedClasses: [{ grade: 3, stream: 'Yellow' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-    {
-      id: 't10',
-      staffNumber: 'MR-ST-010',
-      name: 'Patrick Wafula',
-      roleTitle: 'PHE & Games Coordinator',
-      phone: '+254 728 441 110',
-      email: 'p.wafula@mlimaniridge.sc.ke',
-      tscNumber: 'TSC-651880',
-      subjects: ['Physical Education', 'Sports'],
-      assignedClasses: [{ grade: 5, stream: 'Yellow' }],
-      attendanceToday: 'Present',
-      leaveStatus: 'None',
-    },
-  ];
-
-  const teacherIdsForStream = ['t1', 't2', 't3', 't1', 't4', 't9', 't5', 't6', 't7', 't10', 't8', 't8'];
-  const streams: StreamConfig[] = STREAM_TARGETS.map((s, idx) => ({
+  // No sample records: only the class streams and fee amounts the app needs.
+  const streams: StreamConfig[] = STREAM_CONFIG.map((s) => ({
     id: `g${s.grade}-${s.stream.toLowerCase()}`,
     grade: s.grade,
     stream: s.stream,
     capacity: s.capacity,
-    classTeacherId: teacherIdsForStream[idx],
+    classTeacherId: '',
     room: s.room,
   }));
 
-  // Transport routes & buses
-  const routes: TransportRoute[] = [
-    {
-      id: 'rt1',
-      name: 'Westlands – Parklands',
-      stops: ['Sarit Centre', 'Mpaka Rd', 'Aga Khan High', 'School Gate'],
-      morningDeparture: '06:40',
-      eveningDeparture: '15:50',
-      termFeeKES: 12000,
-      assignedBusId: 'bus1',
-    },
-    {
-      id: 'rt2',
-      name: 'Kilimani – Kileleshwa',
-      stops: ['Yaya Centre', 'Argwings Kodhek', 'Oloitoktok Rd', 'School Gate'],
-      morningDeparture: '06:50',
-      eveningDeparture: '15:55',
-      termFeeKES: 10500,
-      assignedBusId: 'bus2',
-    },
-    {
-      id: 'rt3',
-      name: 'Karen – Langata',
-      stops: ['The Hub', 'Hardy Stage', 'Bomas', 'School Gate'],
-      morningDeparture: '06:30',
-      eveningDeparture: '15:45',
-      termFeeKES: 14000,
-      assignedBusId: 'bus3',
-    },
-    {
-      id: 'rt4',
-      name: 'Syokimau – Mombasa Rd',
-      stops: ['Gateway Mall', 'Cabanas', 'South C', 'School Gate'],
-      morningDeparture: '06:20',
-      eveningDeparture: '15:40',
-      termFeeKES: 15000,
-      assignedBusId: 'bus4',
-    },
-  ];
-
-  const buses: Bus[] = [
-    {
-      id: 'bus1',
-      regNumber: 'KDA 412B',
-      model: 'Isuzu NQR 33-Seater',
-      capacity: 33,
-      driverName: 'Josephat Maina',
-      driverPhone: '+254 722 301 440',
-      conductorName: 'Simon Ochieng',
-      routeId: 'rt1',
-      insuranceExpiry: addDaysISO(TODAY_ISO, 12), // Expiring soon -> HIGH alert
-      inspectionExpiry: addDaysISO(TODAY_ISO, 95),
-      status: 'Active',
-    },
-    {
-      id: 'bus2',
-      regNumber: 'KDB 889M',
-      model: 'Isuzu NQR 33-Seater',
-      capacity: 33,
-      driverName: 'Benson Rotich',
-      driverPhone: '+254 711 882 119',
-      conductorName: 'Moses Wekesa',
-      routeId: 'rt2',
-      insuranceExpiry: addDaysISO(TODAY_ISO, 148),
-      inspectionExpiry: addDaysISO(TODAY_ISO, 21), // Expiring soon -> MEDIUM alert
-      status: 'Active',
-    },
-    {
-      id: 'bus3',
-      regNumber: 'KCY 215G',
-      model: 'Toyota Coaster 29-Seater',
-      capacity: 29,
-      driverName: 'Michael Ndungu',
-      driverPhone: '+254 724 511 088',
-      conductorName: 'Dennis Makori',
-      routeId: 'rt3',
-      insuranceExpiry: addDaysISO(TODAY_ISO, 210),
-      inspectionExpiry: addDaysISO(TODAY_ISO, 160),
-      status: 'Active',
-    },
-    {
-      id: 'bus4',
-      regNumber: 'KDD 504P',
-      model: 'Isuzu FRR 45-Seater',
-      capacity: 45,
-      driverName: 'Samuel Ruto',
-      driverPhone: '+254 729 664 312',
-      conductorName: 'Peter Onyango',
-      routeId: 'rt4',
-      insuranceExpiry: addDaysISO(TODAY_ISO, 5), // Critical expiry -> HIGH alert
-      inspectionExpiry: addDaysISO(TODAY_ISO, 110),
-      status: 'Active',
-    },
-  ];
-
-  // Demo parent linked to 2 specific children
-  const guardians: Guardian[] = [
-    {
-      id: 'g-demo',
-      name: 'Grace Wanjiku Kamau',
-      relationship: 'Mother',
-      phone: '+254 722 456 789',
-      email: 'grace.kamau@gmail.com',
-      location: 'Kilimani',
-      studentIds: [],
-    },
-  ];
-
-  const students: Student[] = [];
-  let seq = 1;
-
-  for (const cfg of STREAM_TARGETS) {
-    for (let i = 0; i < cfg.count; i++) {
-      const admNum = `MR-2026-${String(seq).padStart(3, '0')}`;
-      const isDemoChild1 = seq === 1; // Brian Kamau, Grade 1 Blue
-      const isDemoChild2 = seq === 77; // Stacy Wanjiku, Grade 4 Yellow
-
-      const gender: 'M' | 'F' = isDemoChild1
-        ? 'M'
-        : isDemoChild2
-          ? 'F'
-          : seq % 2 === 0
-            ? 'F'
-            : 'M';
-
-      const firstName = isDemoChild1
-        ? 'Brian'
-        : isDemoChild2
-          ? 'Stacy'
-          : gender === 'M'
-            ? BOY_FIRST[seq % BOY_FIRST.length]
-            : GIRL_FIRST[(seq * 3) % GIRL_FIRST.length];
-
-      const lastName = isDemoChild1
-        ? 'Kamau'
-        : isDemoChild2
-          ? 'Wanjiku'
-          : SURNAMES[(seq * 7) % SURNAMES.length];
-
-      const name = `${firstName} ${lastName}`;
-
-      let guardianId = 'g-demo';
-      if (!isDemoChild1 && !isDemoChild2) {
-        const gIdx = seq;
-        guardianId = `g-${gIdx}`;
-        const parentFirst = gIdx % 2 === 0 ? GIRL_FIRST[(gIdx * 5) % GIRL_FIRST.length] : BOY_FIRST[(gIdx * 5) % BOY_FIRST.length];
-        guardians.push({
-          id: guardianId,
-          name: `${parentFirst} ${lastName}`,
-          relationship: gIdx % 2 === 0 ? 'Mother' : 'Father',
-          phone: `+254 7${String(10 + (gIdx % 19))} ${String(100 + ((gIdx * 37) % 899))} ${String(100 + ((gIdx * 53) % 899))}`,
-          email: `${parentFirst.toLowerCase()}.${lastName.toLowerCase()}${gIdx}@example.co.ke`,
-          location: LOCATIONS[gIdx % LOCATIONS.length],
-          studentIds: [`stu-${seq}`],
-        });
-      } else {
-        guardians[0].studentIds.push(`stu-${seq}`);
-      }
-
-      const routeId = isDemoChild1 || isDemoChild2
-        ? 'rt2'
-        : seq % 3 === 0
-          ? null
-          : routes[seq % routes.length].id;
-
-      const baseTermFee = GRADE_TERM_FEES[cfg.grade];
-      const transportFee = routeId ? routes.find((r) => r.id === routeId)!.termFeeKES : 0;
-      const totalFee = baseTermFee + transportFee;
-
-      // Realistic payment spread with a few high arrears (> 25,000) for alerts
-      let paid = totalFee;
-      if (isDemoChild1) {
-        paid = totalFee - 8500;
-      } else if (isDemoChild2) {
-        paid = totalFee;
-      } else if (seq % 13 === 0) {
-        paid = Math.round(totalFee * 0.25); // High arrears
-      } else if (seq % 5 === 0) {
-        paid = Math.round(totalFee * 0.6); // Partial
-      } else if (seq % 9 === 0) {
-        paid = Math.round(totalFee * 0.45);
-      }
-
-      const balance = Math.max(0, totalFee - paid);
-
-      // KEMIS status spread
-      let kemisStatus: KemisStatus = 'Registered';
-      let upi = `KE-${2020 + (6 - cfg.grade)}-${String(410000 + seq * 17)}`;
-      let dateReg = '2026-01-18';
-      let kemisNote = 'Verified against birth certificate.';
-      if (seq % 11 === 0) {
-        kemisStatus = 'Not registered';
-        upi = '';
-        dateReg = '';
-        kemisNote = 'Awaiting parent birth certificate copy.';
-      } else if (seq % 17 === 0) {
-        kemisStatus = 'Needs fixing';
-        dateReg = '2026-02-04';
-        kemisNote = 'Surname spelling mismatch on NEMIS/KEMIS portal.';
-      }
-
-      const status: StudentStatus =
-        seq === 34 ? 'Transferred out' : seq === 91 ? 'Withdrawn' : 'Active';
-
-      students.push({
-        id: `stu-${seq}`,
-        admissionNumber: admNum,
-        name,
-        gender,
-        grade: cfg.grade,
-        stream: cfg.stream,
-        year: CURRENT_YEAR,
-        term: CURRENT_TERM,
-        status,
-        dateAdmitted: `2026-01-${String(5 + (seq % 15)).padStart(2, '0')}`,
-        passedInterview: true,
-        guardianId,
-        transportRouteId: routeId,
-        boardingStatus: 'Lunch Program',
-        healthNote: seq % 14 === 0 ? 'Mild asthma — inhaler in office' : 'No known conditions',
-        disciplineNote: 'Good standing',
-        feeBalanceKES: balance,
-        termFeeKES: totalFee,
-        feePaidKES: paid,
-        kemis: {
-          admissionNumber: admNum,
-          upi,
-          status: kemisStatus,
-          dateRegistered: dateReg,
-          note: kemisNote,
-        },
-      });
-
-      seq++;
-    }
-  }
-
-  // Fee structures
   const feeStructures: FeeStructure[] = ([1, 2, 3, 4, 5, 6] as GradeLevel[]).map((g) => ({
     id: `fs-${g}`,
     grade: g,
@@ -1119,556 +704,6 @@ function buildSeedState() {
     booksLevyKES: 1000 + g * 1000,
     transportKES: 10500,
   }));
-
-  // Invoices (first 40 students + demo children)
-  const invoices: FeeInvoice[] = students
-    .filter((s, idx) => idx < 30 || s.guardianId === 'g-demo' || s.feeBalanceKES > 20000)
-    .map((s, idx) => ({
-      id: `inv-${s.id}`,
-      invoiceNumber: `INV-26-${String(1001 + idx)}`,
-      studentId: s.id,
-      admissionNumber: s.admissionNumber,
-      studentName: s.name,
-      grade: s.grade,
-      term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-      totalKES: s.termFeeKES,
-      paidKES: s.feePaidKES,
-      dueDate: addDaysISO(TODAY_ISO, s.feeBalanceKES > 15000 ? -10 : 18),
-      status: s.feeBalanceKES === 0 ? 'Paid' : s.feeBalanceKES > 15000 ? 'Overdue' : 'Partial',
-    }));
-
-  // M-Pesa Paybill Payments (with unmatched queue!)
-  const payments: MpesaPayment[] = [
-    {
-      id: 'pay-1',
-      receiptCode: 'UKL8492A1B',
-      paybill: '408210',
-      accountNumber: 'MR-2026-001',
-      payerName: 'GRACE KAMAU',
-      payerPhone: '+254 722 456 789',
-      amountKES: 38000,
-      paidAt: `${addDaysISO(TODAY_ISO, -5)}T08:42:00+03:00`,
-      matchedStudentId: 'stu-1',
-      status: 'Matched',
-      method: 'M-Pesa Paybill',
-    },
-    {
-      id: 'pay-2',
-      receiptCode: 'UKM3104C9D',
-      paybill: '408210',
-      accountNumber: 'MR-2026-077',
-      payerName: 'GRACE KAMAU',
-      payerPhone: '+254 722 456 789',
-      amountKES: 52500,
-      paidAt: `${addDaysISO(TODAY_ISO, -3)}T11:15:00+03:00`,
-      matchedStudentId: 'stu-77',
-      status: 'Matched',
-      method: 'M-Pesa Paybill',
-    },
-    {
-      id: 'pay-3',
-      receiptCode: 'UKN7721E5F',
-      paybill: '408210',
-      accountNumber: 'BRIAN G2', // Mistyped account number -> UNMATCHED
-      payerName: 'JOHN KARIUKI',
-      payerPhone: '+254 714 221 903',
-      amountKES: 18500,
-      paidAt: `${addDaysISO(TODAY_ISO, -1)}T14:22:00+03:00`,
-      matchedStudentId: null,
-      status: 'Unmatched',
-      method: 'M-Pesa Paybill',
-    },
-    {
-      id: 'pay-4',
-      receiptCode: 'UKP1198G2H',
-      paybill: '408210',
-      accountNumber: '2026-44', // Incomplete -> UNMATCHED
-      payerName: 'MERCY OCHIENG',
-      payerPhone: '+254 721 670 331',
-      amountKES: 22000,
-      paidAt: `${TODAY_ISO}T07:54:00+03:00`,
-      matchedStudentId: null,
-      status: 'Unmatched',
-      method: 'M-Pesa Paybill',
-    },
-    {
-      id: 'pay-5',
-      receiptCode: 'UKP5509J8K',
-      paybill: '408210',
-      accountNumber: 'MR-2026-014',
-      payerName: 'PETER NJOROGE',
-      payerPhone: '+254 726 112 409',
-      amountKES: 48000,
-      paidAt: `${TODAY_ISO}T09:10:00+03:00`,
-      matchedStudentId: 'stu-14',
-      status: 'Matched',
-      method: 'M-Pesa STK Push',
-    },
-    {
-      id: 'pay-6',
-      receiptCode: 'UKQ9021L4M',
-      paybill: '408210',
-      accountNumber: 'FEES TERM 3',
-      payerName: 'ALI HASSAN',
-      payerPhone: '+254 720 448 772',
-      amountKES: 15000,
-      paidAt: `${TODAY_ISO}T09:48:00+03:00`,
-      matchedStudentId: null,
-      status: 'Unmatched',
-      method: 'M-Pesa Paybill',
-    },
-  ];
-
-  // Expenses
-  const expenses: ExpenseRecord[] = [
-    {
-      id: 'exp-1',
-      title: 'Weekly fresh produce & cereals',
-      category: 'Kitchen',
-      vendor: 'Wakulima Fresh Suppliers',
-      amountKES: 42000,
-      date: addDaysISO(TODAY_ISO, -2),
-      requestedBy: 'Agnes Muthoni',
-      status: 'Approved',
-    },
-    {
-      id: 'exp-2',
-      title: 'Bus KDA 412B brake service & tyres',
-      category: 'Transport',
-      vendor: 'Nairobi Auto Garage Ltd',
-      amountKES: 68500,
-      date: TODAY_ISO,
-      requestedBy: 'Peter Otieno',
-      status: 'Pending approval',
-    },
-    {
-      id: 'exp-3',
-      title: 'Term 3 CBC revision papers printing',
-      category: 'Stationery',
-      vendor: 'Savannah Print Press',
-      amountKES: 54000,
-      date: TODAY_ISO,
-      requestedBy: 'Caroline Chebet',
-      status: 'Pending approval',
-    },
-    {
-      id: 'exp-4',
-      title: 'Borehole pump electricity token',
-      category: 'Utilities',
-      vendor: 'Kenya Power',
-      amountKES: 19500,
-      date: addDaysISO(TODAY_ISO, -4),
-      requestedBy: 'David Njoroge',
-      status: 'Approved',
-    },
-  ];
-
-  // Approvals queue
-  const approvals: ApprovalItem[] = [
-    {
-      id: 'apr-1',
-      type: 'Expense',
-      title: 'Bus KDA 412B brake service & tyres',
-      detail: 'Over KES 50,000 limit · Nairobi Auto Garage Ltd',
-      amountKES: 68500,
-      requestedBy: 'Peter Otieno',
-      requestedAt: `${TODAY_ISO}T08:15:00+03:00`,
-      status: 'Pending',
-    },
-    {
-      id: 'apr-2',
-      type: 'Fee waiver',
-      title: 'Sibling discount waiver (10%) · MR-2026-042',
-      detail: 'Third child enrolled in school · Grade 3 Blue',
-      amountKES: 3900,
-      requestedBy: 'David Njoroge',
-      requestedAt: `${addDaysISO(TODAY_ISO, -1)}T15:40:00+03:00`,
-      status: 'Pending',
-    },
-    {
-      id: 'apr-3',
-      type: 'Stock purchase',
-      title: 'Restock Grade 1–4 sweaters (Sizes 24–28)',
-      detail: '120 pieces from Rift Valley Knitwear',
-      amountKES: 96000,
-      requestedBy: 'Esther Nekesa',
-      requestedAt: `${TODAY_ISO}T09:02:00+03:00`,
-      status: 'Pending',
-    },
-    {
-      id: 'apr-4',
-      type: 'Expense',
-      title: 'Term 3 CBC revision papers printing',
-      detail: 'Over KES 50,000 limit · Savannah Print Press',
-      amountKES: 54000,
-      requestedBy: 'Caroline Chebet',
-      requestedAt: `${TODAY_ISO}T09:20:00+03:00`,
-      status: 'Pending',
-    },
-  ];
-
-  // Timetable
-  const timetable: TimetableSlot[] = [
-    { id: 'tt-1', day: 'Monday', period: '08:00 – 08:40', subject: 'Mathematics', teacherId: 't1', grade: 1, stream: 'Blue', room: 'A101' },
-    { id: 'tt-2', day: 'Monday', period: '08:40 – 09:20', subject: 'English Literacy', teacherId: 't1', grade: 1, stream: 'Blue', room: 'A101' },
-    { id: 'tt-3', day: 'Monday', period: '09:40 – 10:20', subject: 'Kiswahili', teacherId: 't2', grade: 1, stream: 'Yellow', room: 'A102' },
-    { id: 'tt-4', day: 'Tuesday', period: '08:00 – 08:40', subject: 'Science & Tech', teacherId: 't4', grade: 3, stream: 'Blue', room: 'B101' },
-    { id: 'tt-5', day: 'Tuesday', period: '10:20 – 11:00', subject: 'Social Studies', teacherId: 't5', grade: 4, stream: 'Blue', room: 'B201' },
-    { id: 'tt-6', day: 'Wednesday', period: '08:00 – 08:40', subject: 'Agriculture', teacherId: 't6', grade: 4, stream: 'Yellow', room: 'B202' },
-    { id: 'tt-7', day: 'Thursday', period: '09:40 – 10:20', subject: 'Pre-Technical', teacherId: 't8', grade: 6, stream: 'Blue', room: 'C201' },
-    { id: 'tt-8', day: 'Friday', period: '14:00 – 15:00', subject: 'PHE & Games', teacherId: 't10', grade: 5, stream: 'Yellow', room: 'Field A' },
-  ];
-
-  const leaveRequests: LeaveRequest[] = [
-    {
-      id: 'lv-1',
-      teacherId: 't7',
-      teacherName: 'Salma Abdullahi',
-      type: 'Sick',
-      startDate: addDaysISO(TODAY_ISO, -1),
-      endDate: addDaysISO(TODAY_ISO, 2),
-      reason: 'Flu recovery — medical note submitted.',
-      status: 'Approved',
-    },
-    {
-      id: 'lv-2',
-      teacherId: 't8',
-      teacherName: 'Charles Mutua',
-      type: 'Workshop',
-      startDate: addDaysISO(TODAY_ISO, 4),
-      endDate: addDaysISO(TODAY_ISO, 5),
-      reason: 'County CBC Grade 6 assessment briefing.',
-      status: 'Pending',
-    },
-  ];
-
-  // Trip logs
-  const tripLogs: TripLog[] = [
-    {
-      id: 'tr-1',
-      date: TODAY_ISO,
-      busId: 'bus1',
-      regNumber: 'KDA 412B',
-      routeName: 'Westlands – Parklands',
-      shift: 'Morning',
-      departureTime: '06:42',
-      arrivalTime: '07:31',
-      studentsCarried: 28,
-      driverName: 'Josephat Maina',
-      note: 'Light traffic along Museum Hill.',
-    },
-    {
-      id: 'tr-2',
-      date: TODAY_ISO,
-      busId: 'bus2',
-      regNumber: 'KDB 889M',
-      routeName: 'Kilimani – Kileleshwa',
-      shift: 'Morning',
-      departureTime: '06:50',
-      arrivalTime: '07:28',
-      studentsCarried: 30,
-      driverName: 'Benson Rotich',
-      note: 'All stops completed on time.',
-    },
-    {
-      id: 'tr-3',
-      date: addDaysISO(TODAY_ISO, -1),
-      busId: 'bus3',
-      regNumber: 'KCY 215G',
-      routeName: 'Karen – Langata',
-      shift: 'Evening',
-      departureTime: '15:46',
-      arrivalTime: '16:52',
-      studentsCarried: 24,
-      driverName: 'Michael Ndungu',
-      note: 'Brief rain near Bomas.',
-    },
-  ];
-
-  // SMS Log
-  const smsLogs: SmsMessage[] = [
-    {
-      id: 'sms-1',
-      recipientName: 'Grace Wanjiku Kamau',
-      phone: '+254 722 456 789',
-      message: 'Mlimani Ridge: Reminder of KES 8,500 Term 3 balance for Brian Kamau (MR-2026-001). Paybill 408210.',
-      category: 'Fees',
-      sentAt: `${addDaysISO(TODAY_ISO, -2)}T10:15:00+03:00`,
-      sentBy: 'David Njoroge',
-      status: 'Delivered',
-    },
-    {
-      id: 'sms-2',
-      recipientName: 'All Transport Parents',
-      phone: 'Broadcast (82)',
-      message: 'Bus KDD 504P on Syokimau route running 10 mins behind due to roadworks near Cabanas.',
-      category: 'Transport',
-      sentAt: `${addDaysISO(TODAY_ISO, -1)}T07:05:00+03:00`,
-      sentBy: 'Peter Otieno',
-      status: 'Delivered',
-    },
-  ];
-
-  // Notices (bilingual EN/SW for Parent Portal)
-  const notices: SchoolNotice[] = [
-    {
-      id: 'nt-1',
-      titleEn: 'Term 3 Closing Day & Academic Clinic',
-      titleSw: 'Siku ya Kufunga Muhula wa 3 na Kikao cha Wazazi',
-      bodyEn: 'Term 3 closes on Friday next week at 12:30 EAT. Parents are invited to pick up report cards between 09:00 and 12:00 EAT.',
-      bodySw: 'Muhula wa 3 utafungwa Ijumaa ijayo saa 6:30 mchana. Wazazi mnakaribishwa kuchukua ripoti za matokeo kuanzia saa 3:00 asubuhi.',
-      date: TODAY_ISO,
-      audience: 'All Parents',
-    },
-    {
-      id: 'nt-2',
-      titleEn: 'Inter-School Athletics Day',
-      titleSw: 'Siku ya Michezo ya Shule Jirani',
-      bodyEn: 'Grades 4–6 athletics team travels to Brookside Grounds on Saturday. Pupils should wear full navy tracksuit by 07:30 EAT.',
-      bodySw: 'Timu ya riadha ya Darasa la 4–6 itasafiri uwanja wa Brookside Jumamosi. Wanafunzi wavae mavazi ya michezo kufikia saa 1:30 asubuhi.',
-      date: addDaysISO(TODAY_ISO, -2),
-      audience: 'Upper Primary',
-    },
-    {
-      id: 'nt-3',
-      titleEn: 'Morning Bus Pick-up Reminder',
-      titleSw: 'Ukumbusho wa Muda wa Basi la Asubuhi',
-      bodyEn: 'Please ensure pupils are at their designated stop 5 minutes before scheduled departure.',
-      bodySw: 'Tafadhali hakikisha wanafunzi wako kituoni dakika 5 kabla ya muda wa basi kuondoka.',
-      date: addDaysISO(TODAY_ISO, -4),
-      audience: 'Transport',
-    },
-  ];
-
-  // Kitchen
-  const weeklyMenu: MenuDay[] = [
-    { day: 'Monday', breakTea: 'Millet porridge & boiled egg', lunchMain: 'Githeri with beef', lunchSide: 'Sukuma wiki', fruit: 'Banana' },
-    { day: 'Tuesday', breakTea: 'Tea & mandazi', lunchMain: 'Ugali', lunchSide: 'Beef stew & cabbage', fruit: 'Orange' },
-    { day: 'Wednesday', breakTea: 'Oats porridge & sweet potato', lunchMain: 'Rice & ndengu (green grams)', lunchSide: 'Steamed spinach', fruit: 'Watermelon' },
-    { day: 'Thursday', breakTea: 'Tea & wholemeal bread', lunchMain: 'Chapati & yellow beans', lunchSide: 'Kachumbari', fruit: 'Apple' },
-    { day: 'Friday', breakTea: 'Millet porridge & banana', lunchMain: 'Vegetable pilau', lunchSide: 'Beef curry & carrots', fruit: 'Pineapple' },
-  ];
-
-  const mealCounts: MealCountLog[] = [
-    { id: 'mc-1', date: TODAY_ISO, plannedCount: 122, servedCount: 118, staffCount: 18, note: '4 pupils absent across Grades 1–6.' },
-    { id: 'mc-2', date: addDaysISO(TODAY_ISO, -1), plannedCount: 122, servedCount: 120, staffCount: 19, note: 'Normal service.' },
-    { id: 'mc-3', date: addDaysISO(TODAY_ISO, -2), plannedCount: 122, servedCount: 119, staffCount: 18, note: 'Early lunch for Grade 5 trip.' },
-  ];
-
-  const suppliers: Supplier[] = [
-    { id: 'sup-1', name: 'Wakulima Fresh Suppliers', category: 'Vegetables & Fruits', phone: '+254 722 890 112', location: 'Muthurwa / Parklands', paymentTerms: 'Net 7 days' },
-    { id: 'sup-2', name: 'Rift Valley Millers', category: 'Maize, Rice & Beans', phone: '+254 711 450 223', location: 'Industrial Area', paymentTerms: 'Net 14 days' },
-    { id: 'sup-3', name: 'Kajiado Quality Meats', category: 'Beef & Eggs', phone: '+254 725 339 811', location: 'Kasarani', paymentTerms: 'Cash on delivery' },
-  ];
-
-  const kitchenStock: KitchenStockItem[] = [
-    { id: 'ks-1', name: 'Maize flour (Pembe)', unit: '2kg packets', quantity: 14, reorderLevel: 25, supplierId: 'sup-2', unitCostKES: 195, lastRestocked: addDaysISO(TODAY_ISO, -6) },
-    { id: 'ks-2', name: 'Pishori rice', unit: 'kg', quantity: 42, reorderLevel: 20, supplierId: 'sup-2', unitCostKES: 240, lastRestocked: addDaysISO(TODAY_ISO, -4) },
-    { id: 'ks-3', name: 'Cooking oil', unit: 'litres', quantity: 8, reorderLevel: 15, supplierId: 'sup-2', unitCostKES: 310, lastRestocked: addDaysISO(TODAY_ISO, -9) },
-    { id: 'ks-4', name: 'Yellow beans', unit: 'kg', quantity: 36, reorderLevel: 20, supplierId: 'sup-2', unitCostKES: 180, lastRestocked: addDaysISO(TODAY_ISO, -5) },
-    { id: 'ks-5', name: 'Sukuma wiki', unit: 'bunches', quantity: 50, reorderLevel: 30, supplierId: 'sup-1', unitCostKES: 25, lastRestocked: TODAY_ISO },
-    { id: 'ks-6', name: 'Sugar (brown)', unit: 'kg', quantity: 6, reorderLevel: 12, supplierId: 'sup-2', unitCostKES: 165, lastRestocked: addDaysISO(TODAY_ISO, -10) },
-  ];
-
-  // Sports
-  const sportsTeams: SportsTeam[] = [
-    { id: 'sp-1', name: 'Mlimani Lions U12', sport: 'Football', coachName: 'Patrick Wafula', ageGroup: 'Grades 4–6 (Boys)', playerCount: 18, captainName: 'Trevor Kiprop' },
-    { id: 'sp-2', name: 'Ridge Queens', sport: 'Netball', coachName: 'Faith Cheruiyot', ageGroup: 'Grades 4–6 (Girls)', playerCount: 14, captainName: 'Stacy Wanjiku' },
-    { id: 'sp-3', name: 'Track & Field Squad', sport: 'Athletics', coachName: 'Patrick Wafula', ageGroup: 'Grades 3–6 (Mixed)', playerCount: 22, captainName: 'Ian Ochieng' },
-    { id: 'sp-4', name: 'Blue Fins', sport: 'Swimming', coachName: 'Charles Mutua', ageGroup: 'Grades 1–6 (Mixed)', playerCount: 16, captainName: 'Zuri Hassan' },
-  ];
-
-  const sportsFixtures: SportsFixture[] = [
-    { id: 'fx-1', date: addDaysISO(TODAY_ISO, 3), teamName: 'Mlimani Lions U12', opponent: 'Makini Junior', venue: 'Mlimani Field A', time: '14:30 EAT', status: 'Upcoming' },
-    { id: 'fx-2', date: addDaysISO(TODAY_ISO, 5), teamName: 'Track & Field Squad', opponent: 'Brookside Invitational', venue: 'Brookside Grounds', time: '08:30 EAT', status: 'Upcoming' },
-    { id: 'fx-3', date: addDaysISO(TODAY_ISO, -6), teamName: 'Ridge Queens', opponent: 'Rusinga Academy', venue: 'Rusinga Court', time: '15:00 EAT', status: 'Completed', result: 'Won 14 – 10' },
-    { id: 'fx-4', date: addDaysISO(TODAY_ISO, -9), teamName: 'Mlimani Lions U12', opponent: 'Braeburn Kids', venue: 'Mlimani Field A', time: '14:30 EAT', status: 'Completed', result: 'Drew 2 – 2' },
-  ];
-
-  const sportsEquipment: SportsEquipment[] = [
-    { id: 'eq-1', item: 'Footballs (Size 4)', sport: 'Football', quantity: 12, condition: 'Good' },
-    { id: 'eq-2', item: 'Netball balls', sport: 'Netball', quantity: 6, condition: 'Good' },
-    { id: 'eq-3', item: 'Relay batons (set)', sport: 'Athletics', quantity: 8, condition: 'Fair' },
-    { id: 'eq-4', item: 'Training bibs (Yellow/Blue)', sport: 'Football', quantity: 24, condition: 'Good' },
-    { id: 'eq-5', item: 'Starting blocks', sport: 'Athletics', quantity: 2, condition: 'Replace' },
-  ];
-
-  // Uniform
-  const uniformItems: UniformItem[] = [
-    { id: 'u-1', name: 'Navy Pullover Sweater', size: '26', quantity: 3, reorderLevel: 10, priceKES: 1450 },
-    { id: 'u-2', name: 'Navy Pullover Sweater', size: '28', quantity: 4, reorderLevel: 10, priceKES: 1550 },
-    { id: 'u-3', name: 'Navy Pullover Sweater', size: '30', quantity: 18, reorderLevel: 10, priceKES: 1650 },
-    { id: 'u-4', name: 'White Shirt (Short Sleeve)', size: '24', quantity: 22, reorderLevel: 12, priceKES: 850 },
-    { id: 'u-5', name: 'White Shirt (Short Sleeve)', size: '28', quantity: 5, reorderLevel: 12, priceKES: 950 },
-    { id: 'u-6', name: 'Grey Shorts', size: '26', quantity: 16, reorderLevel: 8, priceKES: 1100 },
-    { id: 'u-7', name: 'Pleated Navy Skirt', size: '26', quantity: 12, reorderLevel: 8, priceKES: 1250 },
-    { id: 'u-8', name: 'Sports Tracksuit', size: 'M', quantity: 2, reorderLevel: 8, priceKES: 2400 },
-    { id: 'u-9', name: 'School Tie (Striped)', size: 'One size', quantity: 34, reorderLevel: 15, priceKES: 350 },
-  ];
-
-  const uniformIssues: UniformIssue[] = [
-    { id: 'ui-1', date: TODAY_ISO, studentName: 'Brian Kamau', admissionNumber: 'MR-2026-001', itemName: 'Navy Pullover Sweater', size: '26', qty: 1, totalKES: 1450, paymentStatus: 'Paid' },
-    { id: 'ui-2', date: addDaysISO(TODAY_ISO, -1), studentName: 'Faith Ochieng', admissionNumber: 'MR-2026-012', itemName: 'Sports Tracksuit', size: 'M', qty: 1, totalKES: 2400, paymentStatus: 'Billed to fee' },
-  ];
-
-  // Books (Textbooks)
-  const textbooks: TextbookItem[] = [
-    { id: 'bk-1', title: 'KLB Visionary Mathematics Grade 1', subject: 'Mathematics', grade: 1, publisher: 'KLB', totalCopies: 32, issuedCopies: 26 },
-    { id: 'bk-2', title: 'Longhorn Kiswahili Dadisi Gredi 2', subject: 'Kiswahili', grade: 2, publisher: 'Longhorn', totalCopies: 24, issuedCopies: 20 },
-    { id: 'bk-3', title: 'Oxford New Progressive English G3', subject: 'English', grade: 3, publisher: 'Oxford EA', totalCopies: 25, issuedCopies: 21 },
-    { id: 'bk-4', title: 'Moran Science & Technology Grade 4', subject: 'Science & Tech', grade: 4, publisher: 'Moran', totalCopies: 26, issuedCopies: 21 },
-    { id: 'bk-5', title: 'KLB Social Studies Grade 5', subject: 'Social Studies', grade: 5, publisher: 'KLB', totalCopies: 22, issuedCopies: 18 },
-    { id: 'bk-6', title: 'Oxford Agriculture Grade 6', subject: 'Agriculture', grade: 6, publisher: 'Oxford EA', totalCopies: 20, issuedCopies: 16 },
-  ];
-
-  const textbookIssues: TextbookIssue[] = [
-    { id: 'tbi-1', date: addDaysISO(TODAY_ISO, -20), studentName: 'Brian Kamau', admissionNumber: 'MR-2026-001', bookTitle: 'KLB Visionary Mathematics Grade 1', grade: 1, status: 'Issued' },
-    { id: 'tbi-2', date: addDaysISO(TODAY_ISO, -18), studentName: 'Stacy Wanjiku', admissionNumber: 'MR-2026-077', bookTitle: 'Moran Science & Technology Grade 4', grade: 4, status: 'Issued' },
-    { id: 'tbi-3', date: addDaysISO(TODAY_ISO, -40), studentName: 'Kevin Mutua', admissionNumber: 'MR-2026-034', bookTitle: 'Longhorn Kiswahili Dadisi Gredi 2', grade: 2, status: 'Returned', returnDate: addDaysISO(TODAY_ISO, -5) },
-  ];
-
-  // Library
-  const libraryBooks: LibraryBook[] = [
-    { id: 'lib-1', isbn: '978-9966-25-110-1', title: 'The River and the Source (Junior Ed.)', author: 'Margaret Ogola', category: 'Fiction', shelf: 'F-12', totalCopies: 8, availableCopies: 5 },
-    { id: 'lib-2', isbn: '978-9966-49-204-3', title: 'Hadithi za Abunuwasi', author: 'Wallah Bin Wallah', category: 'Kiswahili', shelf: 'K-04', totalCopies: 10, availableCopies: 7 },
-    { id: 'lib-3', isbn: '978-9966-10-445-8', title: 'Wangari Maathai: Planting Peace', author: 'Grace W. Githae', category: 'Biography', shelf: 'B-02', totalCopies: 6, availableCopies: 4 },
-    { id: 'lib-4', isbn: '978-9966-01-889-2', title: 'Wildlife of the Maasai Mara', author: 'David K. Maina', category: 'Science', shelf: 'S-07', totalCopies: 5, availableCopies: 2 },
-    { id: 'lib-5', isbn: '978-9966-51-312-9', title: 'Siku Njema (Abridged)', author: 'Ken Walibora', category: 'Kiswahili', shelf: 'K-09', totalCopies: 7, availableCopies: 5 },
-  ];
-
-  const libraryLoans: LibraryLoan[] = [
-    { id: 'ln-1', bookId: 'lib-1', bookTitle: 'The River and the Source (Junior Ed.)', studentName: 'Stacy Wanjiku', admissionNumber: 'MR-2026-077', borrowedDate: addDaysISO(TODAY_ISO, -21), dueDate: addDaysISO(TODAY_ISO, -7), status: 'Overdue' },
-    { id: 'ln-2', bookId: 'lib-4', bookTitle: 'Wildlife of the Maasai Mara', studentName: 'Victor Ochieng', admissionNumber: 'MR-2026-052', borrowedDate: addDaysISO(TODAY_ISO, -18), dueDate: addDaysISO(TODAY_ISO, -4), status: 'Overdue' },
-    { id: 'ln-3', bookId: 'lib-2', bookTitle: 'Hadithi za Abunuwasi', studentName: 'Mercy Akinyi', admissionNumber: 'MR-2026-064', borrowedDate: addDaysISO(TODAY_ISO, -6), dueDate: addDaysISO(TODAY_ISO, 8), status: 'Borrowed' },
-    { id: 'ln-4', bookId: 'lib-3', bookTitle: 'Wangari Maathai: Planting Peace', studentName: 'Daniel Kiprop', admissionNumber: 'MR-2026-088', borrowedDate: addDaysISO(TODAY_ISO, -14), dueDate: addDaysISO(TODAY_ISO, 0), returnedDate: TODAY_ISO, status: 'Returned' },
-  ];
-
-  // Exams
-  const examEvents: ExamEvent[] = [
-    { id: 'ex-1', name: 'End of Term 3 Assessment', subject: 'Mathematics', grade: 4, date: addDaysISO(TODAY_ISO, -2), time: '08:30 EAT', venue: 'Block B', status: 'Completed' },
-    { id: 'ex-2', name: 'End of Term 3 Assessment', subject: 'English', grade: 4, date: addDaysISO(TODAY_ISO, -1), time: '08:30 EAT', venue: 'Block B', status: 'Marks Missing' },
-    { id: 'ex-3', name: 'End of Term 3 Assessment', subject: 'Kiswahili', grade: 1, date: addDaysISO(TODAY_ISO, 1), time: '09:00 EAT', venue: 'Block A', status: 'Scheduled' },
-    { id: 'ex-4', name: 'KPSEA Mock Paper', subject: 'Science & Tech', grade: 6, date: addDaysISO(TODAY_ISO, 2), time: '08:30 EAT', venue: 'Hall 1', status: 'Scheduled' },
-    { id: 'ex-5', name: 'End of Term 3 Assessment', subject: 'Social Studies', grade: 5, date: addDaysISO(TODAY_ISO, 3), time: '10:30 EAT', venue: 'Block C', status: 'Scheduled' },
-  ];
-
-  const examSubjects = ['Mathematics', 'English', 'Kiswahili', 'Science & Tech', 'Social Studies'];
-  const examMarks: ExamMark[] = [];
-  // Seed marks for Grade 1 Blue, Grade 4 Yellow, Grade 6 Blue (and keep a few missing for alert!)
-  const markStudents = students.filter(
-    (s) =>
-      (s.grade === 1 && s.stream === 'Blue') ||
-      (s.grade === 4 && s.stream === 'Yellow') ||
-      (s.grade === 6 && s.stream === 'Blue') ||
-      s.guardianId === 'g-demo',
-  );
-  markStudents.forEach((s, idx) => {
-    examSubjects.forEach((sub, sIdx) => {
-      const isMissing = s.grade === 4 && s.stream === 'Yellow' && sub === 'English' && idx % 5 === 0 && s.guardianId !== 'g-demo';
-      const base = 58 + ((idx * 11 + sIdx * 13) % 36);
-      examMarks.push({
-        id: `mk-${s.id}-${sub}`,
-        studentId: s.id,
-        admissionNumber: s.admissionNumber,
-        studentName: s.name,
-        grade: s.grade,
-        stream: s.stream,
-        term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-        subject: sub,
-        score: isMissing ? null : Math.min(97, base),
-      });
-    });
-  });
-
-  // Historical class register submissions (including a previous day to show admin-only correction!)
-  const g1Blue = students.filter((s) => s.grade === 1 && s.stream === 'Blue' && s.status === 'Active');
-  const g2Yellow = students.filter((s) => s.grade === 2 && s.stream === 'Yellow' && s.status === 'Active');
-
-  const registerSubmissions: RegisterSubmission[] = [
-    {
-      id: 'reg-prev-1',
-      date: addDaysISO(TODAY_ISO, -1),
-      lesson: 'Lesson 1 (08:00)',
-      grade: 1,
-      stream: 'Blue',
-      teacherId: 't1',
-      teacherName: 'Mary Akinyi',
-      submittedAt: `${addDaysISO(TODAY_ISO, -1)}T08:42:00+03:00`,
-      syncStatus: 'synced',
-      entries: g1Blue.map((s, idx) => ({
-        admissionNumber: s.admissionNumber,
-        studentName: s.name,
-        status: idx === 3 ? 'Absent' : idx === 7 ? 'Late' : 'Present',
-      })),
-      corrections: [],
-    },
-    {
-      id: 'reg-today-1',
-      date: TODAY_ISO,
-      lesson: 'Lesson 1 (08:00)',
-      grade: 2,
-      stream: 'Yellow',
-      teacherId: 't1',
-      teacherName: 'Mary Akinyi',
-      submittedAt: `${TODAY_ISO}T08:38:00+03:00`,
-      syncStatus: 'synced',
-      entries: g2Yellow.map((s, idx) => ({
-        admissionNumber: s.admissionNumber,
-        studentName: s.name,
-        status: idx === 2 ? 'Late' : 'Present',
-      })),
-      corrections: [],
-    },
-  ];
-
-  // Initial audit logs
-  const auditLogs: AuditLogEntry[] = [
-    {
-      id: 'au-1',
-      timestamp: `${TODAY_ISO}T09:10:00+03:00`,
-      actor: 'David Njoroge (Bursar)',
-      role: 'Bursar',
-      domain: 'Finance',
-      action: 'STK Push Payment Matched',
-      detail: 'Matched KES 48,000 (UKP5509J8K) to MR-2026-014.',
-    },
-    {
-      id: 'au-2',
-      timestamp: `${TODAY_ISO}T08:38:00+03:00`,
-      actor: 'Mary Akinyi (Teacher)',
-      role: 'Teacher',
-      domain: 'Registration',
-      action: 'Class Register Submitted',
-      detail: 'Grade 2 Yellow · Lesson 1 (08:00) · 10 students marked.',
-    },
-    {
-      id: 'au-3',
-      timestamp: `${TODAY_ISO}T08:15:00+03:00`,
-      actor: 'Peter Otieno (Transport)',
-      role: 'Transport officer',
-      domain: 'Transport',
-      action: 'Expense Submitted',
-      detail: 'Requested KES 68,500 for Bus KDA 412B brake service.',
-    },
-    {
-      id: 'au-4',
-      timestamp: `${addDaysISO(TODAY_ISO, -1)}T16:05:00+03:00`,
-      actor: 'Samuel Kiptoo (Registrar)',
-      role: 'Registrar',
-      domain: 'KEMIS',
-      action: 'KEMIS Flagged Needs Fixing',
-      detail: 'MR-2026-017 surname spelling discrepancy noted.',
-    },
-    {
-      id: 'au-5',
-      timestamp: `${addDaysISO(TODAY_ISO, -1)}T14:12:00+03:00`,
-      actor: 'Beatrice Mwangi (Principal)',
-      role: 'Admin',
-      domain: 'Approvals',
-      action: 'Expense Approved',
-      detail: 'Approved KES 42,000 for Wakulima Fresh Suppliers.',
-    },
-  ];
 
   const nowISO = new Date().toISOString();
   const lastSynced: Record<DomainKey, string> = {
@@ -1688,47 +723,47 @@ function buildSeedState() {
   };
 
   return {
-    students,
+    students: [] as Student[],
     streams,
-    guardians,
-    teachers,
-    timetable,
-    leaveRequests,
-    buses,
-    routes,
-    tripLogs,
+    guardians: [] as Guardian[],
+    teachers: [] as Teacher[],
+    timetable: [] as TimetableSlot[],
+    leaveRequests: [] as LeaveRequest[],
+    buses: [] as Bus[],
+    routes: [] as TransportRoute[],
+    tripLogs: [] as TripLog[],
     feeStructures,
-    invoices,
-    payments,
-    expenses,
-    approvals,
-    smsLogs,
-    notices,
-    weeklyMenu,
-    mealCounts,
-    suppliers,
-    kitchenStock,
-    sportsTeams,
-    sportsFixtures,
-    sportsEquipment,
-    uniformItems,
-    uniformIssues,
-    textbooks,
-    textbookIssues,
-    libraryBooks,
-    libraryLoans,
-    examEvents,
-    examMarks,
-    registerSubmissions,
-    auditLogs,
+    invoices: [] as FeeInvoice[],
+    payments: [] as MpesaPayment[],
+    expenses: [] as ExpenseRecord[],
+    approvals: [] as ApprovalItem[],
+    smsLogs: [] as SmsMessage[],
+    notices: [] as SchoolNotice[],
+    weeklyMenu: [] as MenuDay[],
+    mealCounts: [] as MealCountLog[],
+    suppliers: [] as Supplier[],
+    kitchenStock: [] as KitchenStockItem[],
+    sportsTeams: [] as SportsTeam[],
+    sportsFixtures: [] as SportsFixture[],
+    sportsEquipment: [] as SportsEquipment[],
+    uniformItems: [] as UniformItem[],
+    uniformIssues: [] as UniformIssue[],
+    textbooks: [] as TextbookItem[],
+    textbookIssues: [] as TextbookIssue[],
+    libraryBooks: [] as LibraryBook[],
+    libraryLoans: [] as LibraryLoan[],
+    examEvents: [] as ExamEvent[],
+    examMarks: [] as ExamMark[],
+    registerSubmissions: [] as RegisterSubmission[],
+    auditLogs: [] as AuditLogEntry[],
     lastSynced,
-    nextAdmSeq: seq,
+    nextAdmSeq: 1,
   };
 }
 
 export type SchoolState = ReturnType<typeof buildSeedState>;
 
-const STORAGE_KEY = 'mlimani_ridge_sms_v1';
+const STORAGE_KEY = 'mlimani_ridge_sms_v2';
 
 // ============================================================================
 // 5. REACT CONTEXT & STATE MUTATIONS
@@ -1975,7 +1010,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         status: 'Active',
         dateAdmitted: getTodayISO(),
         passedInterview: true,
-        guardianId: 'g-demo',
+        guardianId: '',
         transportRouteId: null,
         boardingStatus: 'Lunch Program',
         healthNote: 'Pending intake review',
@@ -2825,7 +1860,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         urgency: 'medium',
         domain: 'exams',
         title: `${missingMarks.length} missing exam marks`,
-        detail: `Grade 4 Yellow English scores pending submission`,
+        detail: 'Scores pending submission',
         route: '/exams',
       });
     }

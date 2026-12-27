@@ -31,7 +31,7 @@ export const AdminDashboard: React.FC = () => {
   // Attendance today from register submissions or realistic derived count
   const todayRegs = state.registerSubmissions.filter((r) => r.date === getTodayISO());
   const attendanceToday = useMemo(() => {
-    if (todayRegs.length === 0) return { pct: 95.8, present: 115, total: totalEnrolled };
+    if (todayRegs.length === 0) return { pct: 0, present: 0, total: 0 };
     const entries = todayRegs.flatMap((r) => r.entries);
     const present = entries.filter((e) => e.status === 'Present' || e.status === 'Late').length;
     const pct = entries.length > 0 ? Math.round((present / entries.length) * 1000) / 10 : 100;

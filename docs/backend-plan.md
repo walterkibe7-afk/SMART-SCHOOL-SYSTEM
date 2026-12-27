@@ -1,0 +1,83 @@
+# Plan: database and backend
+
+## Goal
+
+Replace the browser-only demo data (`localStorage`) with a shared database, a server API and real login, without redesigning the screens.
+
+## Stack
+
+| Part | Choice | Why |
+|---|---|---|
+| Database | PostgreSQL, run locally with Podman | School, fee and payment records are closely related |
+| Server | Express on Bun, in `server/` | Express is already a dependency |
+| Queries and migrations | Drizzle | Typed, and the schema lives in TypeScript |
+| Input checks | Zod | One schema per request |
+| Login | Server sessions in an HttpOnly cookie, passwords hashed with `Bun.password` | Simple and easy to revoke |
+
+## Tables
+
+- **Access:** `users`, `sessions`, `audit_log`
+- **People:** `students`, `guardians`, `student_guardians`, `teachers`, `teacher_classes`, `kemis_records`
+- **Classes:** `streams`, `enrolments` (per year and term), `registers`, `register_entries`, `register_corrections`, `timetable_slots`, `leave_requests`
+- **Money:** `fee_structures`, `invoices`, `payments`, `payment_allocations`, `expenses`, `approvals`
+- **Exams:** `exams`, `exam_marks`
+- **Operations:** buses, routes, trips, menus, meal counts, kitchen stock, suppliers, teams, fixtures, equipment
+- **Stores and library:** uniform items and issues, textbooks and issues, library books and loans
+- **Messages:** `sms_messages`, `notices`
+
+Rules:
+
+- Link records by ID. The demo copies student names and book titles into other records.
+- Store money as `numeric(12,2)`, never floating point.
+- Calculate fee balances and available copies from transactions, or update them in the same transaction.
+- `audit_log` is insert-only and written by the server.
+
+## Rules that must move to the server
+
+The server checks these on every request. The browser checks stay only for convenience.
+
+- What each of the 11 roles can read and change (`ROLE_ROUTES` only hides screens).
+- Parents see only their own children. Teachers see only their assigned classes.
+- Health and discipline notes are limited to named roles.
+- Admission: stream capacity and admission numbers, safe when two people admit at once.
+- Registers: teachers edit on the same day only; later corrections are Admin only, with a reason.
+- Expenses over KES 50,000 need approval.
+
+## Problems in the current code to fix on the way
+
+In `src/data/schoolData.ts`:
+
+1. Every newly admitted student is recorded as male and linked to the demo parent.
+2. An STK push updates the student's balance but not the invoice.
+3. An approval finds its expense by matching the title, so two expenses with the same title are both changed.
+
+## Phases
+
+Each phase ends with a working app and its own pull request into `main`.
+
+1. **Setup:** Postgres container, `server/`, migrations, a health check, a Vite proxy for `/api`.
+2. **Login and roles:** users, sessions, permission checks; the role switcher becomes development-only.
+3. **Students and registration:** students, guardians, streams, admissions, KEMIS, seed script.
+4. **Registers and teachers:** attendance, corrections, leave, timetable.
+5. **Finance:** fees, invoices, payments, expenses, approvals.
+6. **Everything else:** exams, transport, kitchen, sports, uniform, books, library, parent portal.
+7. **Go live:** remove `localStorage` data, backups with a tested restore, hosting, HTTPS.
+
+While phases 3 to 6 are in progress, `useSchool()` keeps its current shape, so screens change little as each area moves to the API.
+
+Every phase adds tests for its permissions and rules.
+
+## Left for later
+
+- **Real M-Pesa (Daraja) and SMS:** need provider accounts and a public HTTPS address. Keep them simulated until then.
+- **Offline use:** needs a proper queue with conflict handling. The app assumes a connection until then.
+
+## Before real data
+
+The app holds children's personal and health details. Check the school's obligations under Kenya's Data Protection Act, 2019, including registration with the data protection regulator and parental consent.
+
+## To decide
+
+1. One school, or several on one system?
+2. How do parents sign in: phone number with SMS code, or email and password?
+3. Where will it be hosted?
