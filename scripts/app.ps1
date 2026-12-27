@@ -1,7 +1,9 @@
-# Builds and starts PostgreSQL, Redis and the Rust API in Podman containers.
-#   -Test   run the Rust tests instead
-#   -Stop   stop the three containers (the data is kept)
-param([switch]$Test, [switch]$Stop)
+# Builds and starts the whole app in Podman containers: PostgreSQL, Redis, the Rust API and the front end.
+#   -NoWeb     leave the front end out (to run it with "bun run dev" instead)
+#   -WebPort   port for the front end (default 3000)
+#   -Test      run the Rust tests instead
+#   -Stop      stop the containers (the data is kept)
+param([switch]$Test, [switch]$Stop, [switch]$NoWeb, [int]$WebPort = 3000)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $backend = Join-Path $root 'backend'
@@ -12,7 +14,7 @@ function Assert-Ok($what) { if ($LASTEXITCODE -ne 0) { throw "$what failed." } }
 function Test-Container($name) { podman container exists $name; return $LASTEXITCODE -eq 0 }
 
 if ($Stop) {
-    podman stop --ignore mlimani-api mlimani-redis mlimani-db
+    podman stop --ignore mlimani-web mlimani-api mlimani-redis mlimani-db
     Assert-Ok 'Stopping'
     return
 }
@@ -65,3 +67,17 @@ podman run -d --replace --name mlimani-api --network $network -p 127.0.0.1:3001:
     mlimani-api | Out-Null
 Assert-Ok 'Starting the API'
 Write-Host 'API running at http://127.0.0.1:3001/api/health'
+
+if ($NoWeb) { return }
+
+podman build -t mlimani-web $root
+Assert-Ok 'Building the front end'
+
+# The source is mounted so edits show without a rebuild. Windows mounts send no
+# file events, so Vite has to poll for changes.
+podman run -d --replace --name mlimani-web --network $network -p "127.0.0.1:${WebPort}:3000" `
+    -v "${root}/src:/app/src:ro" -v "${root}/index.html:/app/index.html:ro" `
+    -e API_URL=http://mlimani-api:3001 -e CHOKIDAR_USEPOLLING=true `
+    mlimani-web | Out-Null
+Assert-Ok "Starting the front end (is something else using port $WebPort?)"
+Write-Host "App running at http://localhost:$WebPort"

@@ -4,17 +4,23 @@ A mobile-first, front-end only web app for a private Kenyan school (Grades 1–6
 
 ## Running locally
 
-Needs [Bun](https://bun.sh) and [Podman](https://podman.io) with its machine started (`podman machine start`). The backend scripts use Windows PowerShell. Rust does not need to be installed: the API is built inside a container.
+Needs only [Podman](https://podman.io) with its machine started (`podman machine start`). Packages are installed inside the containers, so Bun, Node and Rust do not need to be installed. The script uses Windows PowerShell.
 
 ```powershell
-bun install
-bun run backend      # PostgreSQL, Redis and the Rust API (http://127.0.0.1:3001)
-bun run dev          # app on http://localhost:3000
+powershell -ExecutionPolicy Bypass -File scripts\app.ps1
 ```
 
-Run `bun run backend` again after changing Rust code. `bun run backend:stop` stops the containers and keeps the data.
+Or double-click `start.bat`, which does the same and opens the app.
 
-`bun run lint` type-checks the app and `bun run test` runs the Rust tests. The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
+This builds and starts PostgreSQL, Redis, the Rust API (http://127.0.0.1:3001) and the app (http://localhost:3000). Changes in `src/` show without restarting. Run it again after changing Rust code, packages or config files. To stop everything and keep the data:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -Stop
+```
+
+Add `-Test` to run the Rust tests. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
+
+The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). The screens do not use the database yet.
 
 ## Logs
 

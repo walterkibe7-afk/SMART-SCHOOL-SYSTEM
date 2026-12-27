@@ -9,9 +9,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backend.ps1 -Test",
-    "backend": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backend.ps1",
-    "backend:stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backend.ps1 -Stop"
+    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/app.ps1 -Test",
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/app.ps1",
+    "stop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/app.ps1 -Stop",
+    "backend": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/app.ps1 -NoWeb"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

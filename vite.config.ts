@@ -40,8 +40,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      // Forward API calls to the Rust API (bun run backend).
-      proxy: {'/api': 'http://127.0.0.1:3001'},
+      // Forward API calls to the Rust API. From a container it is reached by name (API_URL).
+      proxy: {'/api': process.env.API_URL || 'http://127.0.0.1:3001'},
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
