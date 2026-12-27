@@ -26,7 +26,7 @@ The app asks everyone to sign in. With it running, create the first Admin (it as
 powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -CreateAdmin
 ```
 
-The Admin creates all other accounts on the **Accounts** screen. The app cannot create or promote an Admin: for another one, run the same command again. Do not give parents accounts yet: school records are still stored in each browser. See [docs/login-plan.md](docs/login-plan.md).
+The Admin creates all other accounts on the **Accounts** screen. Teachers can also use **Sign up** on the sign-in page; an Admin then approves or rejects the request there. The app cannot create or promote an Admin: for another one, run the same command again. Do not give parents accounts yet: school records are still stored in each browser. See [docs/login-plan.md](docs/login-plan.md).
 
 A teacher or parent account shows the records of the teacher or guardian with the same email or phone number.
 
@@ -51,7 +51,7 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 ## Architecture
 
-- **Single data layer (`src/data/schoolData.ts`)**: All TypeScript types, formatters (`KES`, `DD/MM/YYYY`, `Africa/Nairobi`), offline queue logic, audit logging, and React Context state live in one file so a real backend API can replace it later.
+- **Single data layer (`src/data/schoolData.ts`)**: All TypeScript types, formatters (`KES`, `DD/MM/YYYY`, `Africa/Nairobi`), audit logging, and React Context state live in one file so a real backend API can replace it later.
 - **One folder per domain (`src/domains/*`)**: `admin`, `registration`, `finance`, `teachers`, `transport`, `students`, `kitchen`, `sports`, `uniform`, `books`, `library`, `exams`, and `parent`.
 - **Shared UI (`src/components/ui`)**: Reusable touch-friendly components designed for fast loading and calm contrast (`>= 44px` mobile hit targets).
 - **Role-based route guards (`src/components/layout/RoleGuard.tsx`)**: Enforces screen and navigation visibility across all 11 roles (`Admin`, `Registrar`, `Teacher`, `Bursar`, `Exams officer`, `Transport officer`, `Kitchen manager`, `Sports master`, `Store keeper`, `Librarian`, `Parent`).
@@ -65,9 +65,9 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 ## What Is Mocked (No Backend / No External API Calls)
 
-1. **Persistence & Sync**: State is stored in `localStorage` (`mlimani_ridge_sms_v2`) rather than a remote database. The **Offline** toggle in the top bar simulates offline mode, queuing class registers and SMS messages locally until reconnected.
-2. **Access to records**: Sign-in is real, but the records are not yet on the server, so which screens and records a role sees is still checked in the browser only.
+1. **Where records are kept**: Accounts, students, guardians, teachers, timetables, leave requests and lesson registers are in PostgreSQL. Finance, transport, kitchen, sports, uniform, books, library, exams and notices are still in the browser's `localStorage` (`mlimani_ridge_sms_v2`) and will move in later stages. There is no offline mode.
+2. **Access to records**: The server decides who sees and changes the records it holds. The screens still kept in the browser are only restricted by the browser.
 3. **M-Pesa Paybill & STK Push**: Paybill `408210` payments, unmatched queue, and the **STK Push request** button are simulated locally with generated receipt codes—no Safaricom Daraja API calls are made.
-4. **SMS Gateway**: Sending messages logs them locally as `Delivered` (or `Queued offline`) without calling an SMS provider.
+4. **SMS Gateway**: Sending messages logs them locally as `Delivered` without calling an SMS provider.
 5. **KEMIS Portal**: UPI records and verification notes are stored locally without connecting to the Ministry of Education KEMIS/NEMIS API.
-6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. An Admin can use **Clear all data** in the sidebar to return to that empty state.
+6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. An Admin can use **Clear browser data** in the sidebar to empty the browser-kept screens (database records are not touched).

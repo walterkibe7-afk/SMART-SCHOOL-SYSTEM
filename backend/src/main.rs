@@ -104,6 +104,12 @@ fn secure_cookie() -> bool {
     env::var("COOKIE_SECURE").is_ok_and(|v| v == "true")
 }
 
+/// SCHOOL_DATE=2026-12-28 tries out another day's lessons. Ignored on a live server.
+fn school_date() -> Option<chrono::NaiveDate> {
+    let value = env::var("SCHOOL_DATE").ok().filter(|_| !secure_cookie())?;
+    chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d").ok()
+}
+
 async fn run(logger: Arc<Logger>) -> Result<(), String> {
     let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
     let address = env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3001".into());
@@ -135,7 +141,7 @@ async fn run(logger: Arc<Logger>) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&address).await.map_err(|e| e.to_string())?;
     logger.log("info", "server_started", json!({ "address": address }));
     println!("API listening on {address}");
-    axum::serve(listener, app(AppState { database, cache, logger, db, redis: sessions, secure_cookie: secure_cookie() }))
+    axum::serve(listener, app(AppState { database, cache, logger, db, redis: sessions, secure_cookie: secure_cookie(), school_date: school_date() }))
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| e.to_string())

@@ -228,8 +228,8 @@ export const StudentsDomain: React.FC = () => {
       <Modal open={Boolean(selectedStudent)} onClose={() => setSelectedStudent(null)} title={selectedStudent?.name ?? ''}>
         {selectedStudent && (() => {
           const current = state.students.find((s) => s.id === selectedStudent.id) ?? selectedStudent;
-          const g = state.guardians.find((x) => x.id === selectedStudent.guardianId);
-          const rt = state.routes.find((r) => r.id === selectedStudent.transportRouteId);
+          const g = state.guardians.find((x) => x.id === current.guardianId);
+          const rt = state.routes.find((r) => r.id === current.transportRouteId);
           return (
             <div className="space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
@@ -244,14 +244,30 @@ export const StudentsDomain: React.FC = () => {
               </div>
               {canManage && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <Field label="Guardian">
-                    <select value={current.guardianId} onChange={(e) => { assignStudent(current.id, { guardianId: e.target.value }); setSelectedStudent({ ...current, guardianId: e.target.value }); }} className={inputClass}>
-                      <option value="">None</option>
-                      {state.guardians.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
-                  </Field>
+                  <fieldset>
+                    <legend className="text-[13px] font-medium text-slate-700 mb-1.5">Guardians</legend>
+                    <div className="max-h-32 overflow-y-auto border border-slate-300 rounded-lg p-2">
+                      {state.guardians.length === 0 && <p className="text-[13px] text-slate-500">None added yet.</p>}
+                      {state.guardians.map((x) => (
+                        <label key={x.id} className="flex items-center gap-2 py-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={current.guardianIds.includes(x.id)}
+                            onChange={(e) =>
+                              assignStudent(current.id, {
+                                guardianIds: e.target.checked
+                                  ? [...current.guardianIds, x.id]
+                                  : current.guardianIds.filter((id) => id !== x.id),
+                              })
+                            }
+                          />
+                          <span className="truncate">{x.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   <Field label="Bus route">
-                    <select value={current.transportRouteId ?? ''} onChange={(e) => { const transportRouteId = e.target.value || null; assignStudent(current.id, { transportRouteId }); setSelectedStudent({ ...current, transportRouteId }); }} className={inputClass}>
+                    <select value={current.transportRouteId ?? ''} onChange={(e) => assignStudent(current.id, { transportRouteId: e.target.value || null })} className={inputClass}>
                       <option value="">Self drop-off</option>
                       {state.routes.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>

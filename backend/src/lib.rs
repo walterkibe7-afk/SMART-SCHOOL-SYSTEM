@@ -2,6 +2,7 @@ pub mod auth;
 pub mod error;
 pub mod logger;
 pub mod password;
+pub mod school;
 pub mod users;
 
 use axum::{
@@ -30,6 +31,8 @@ pub struct AppState {
     pub redis: redis::Client,
     /// Set when the app is served over HTTPS.
     pub secure_cookie: bool,
+    /// Pretends it is another day, for testing lesson registers. `None` in normal use.
+    pub school_date: Option<chrono::NaiveDate>,
 }
 
 pub fn app(state: AppState) -> Router {
@@ -43,11 +46,13 @@ pub fn app(state: AppState) -> Router {
         .route("/api/auth/logout", post(auth::logout))
         .route("/api/auth/password", post(auth::change_password))
         .merge(admin)
+        .merge(school::routes())
         .layer(middleware::from_fn_with_state(state.clone(), auth::require_session));
     let public = Router::new()
         .route("/api/health", get(health))
         .route("/api/logs", post(browser_logs))
-        .route("/api/auth/login", post(auth::login));
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/signup", post(users::sign_up));
     public
         .merge(signed_in)
         .layer(middleware::from_fn(auth::same_origin))

@@ -113,7 +113,7 @@ async fn current_user(state: &AppState, headers: &HeaderMap) -> Result<Option<Us
     let left = started.parse::<i64>().unwrap_or(0) + MAX_SECONDS - now();
     let row: Option<(String, String, String, bool, i32)> = sqlx::query_as(
         "SELECT username, display_name, role, must_change_password, session_version
-         FROM users WHERE id::text = $1 AND disabled_at IS NULL",
+         FROM users WHERE id::text = $1 AND disabled_at IS NULL AND NOT awaiting_approval",
     )
     .bind(id)
     .fetch_optional(&state.db)
@@ -213,15 +213,16 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         return reject(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again in 15 minutes.");
     }
 
-    let row: Option<(String, String, String, bool, i32, String)> = sqlx::query_as(
-        "SELECT id::text, display_name, role, must_change_password, session_version, password_hash
+    let row: Option<(String, String, String, bool, i32, String, bool)> = sqlx::query_as(
+        "SELECT id::text, display_name, role, must_change_password, session_version, password_hash,
+                awaiting_approval
          FROM users WHERE username = $1 AND disabled_at IS NULL",
     )
     .bind(&username)
     .fetch_optional(&state.db)
     .await?;
     let correct = password::verify(given, row.as_ref().map(|r| r.5.clone())).await?;
-    let Some((id, name, role, must_change_password, version, _)) = row.filter(|_| correct) else {
+    let Some((id, name, role, must_change_password, version, _, awaiting_approval)) = row.filter(|_| correct) else {
         if attempts == MAX_FAILURES {
             redis.expire::<_, ()>(&failures, PAUSE_SECONDS).await?;
         }
@@ -230,6 +231,10 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     };
 
     redis.del::<_, ()>(&failures).await?;
+    // Said only to someone who knows the password.
+    if awaiting_approval {
+        return reject(StatusCode::FORBIDDEN, "Your account is waiting for an Admin to approve it.");
+    }
     let set_cookie = start_session(&state, &id, version).await?;
     audit(&state, &username, &role, "Signed In", "").await?;
     let user = User { id, username, name, role, must_change_password, version, session_key: String::new() };

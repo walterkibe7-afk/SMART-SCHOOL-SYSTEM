@@ -81,7 +81,54 @@ function useSubmit(action: () => Promise<void>) {
 const Problem: React.FC<{ text: string }> = ({ text }) =>
   text ? <p role="alert" className="text-sm font-medium text-[#B91C1C]">{text}</p> : null;
 
-const SignIn: React.FC<{ onDone: (account: Account) => void }> = ({ onDone }) => {
+const linkClass = 'min-h-[40px] w-full text-sm font-medium text-[#0C1C33] underline underline-offset-2';
+
+// Only teachers sign themselves up; an Admin approves each one before it works.
+const SignUp: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [sent, setSent] = useState(false);
+  const { error, busy, submit } = useSubmit(async () => {
+    if (password !== again) throw new Error('The passwords do not match.');
+    await api('/api/auth/signup', 'POST', { name, username, password });
+    setSent(true);
+  });
+  if (sent) {
+    return (
+      <Card title="Request sent">
+        <p className="text-sm text-slate-600">
+          An Admin has to approve it before you can sign in. If you already have an account, nothing has changed.
+        </p>
+        <Button className="w-full" onClick={onBack}>Back to sign in</Button>
+      </Card>
+    );
+  }
+  return (
+    <Card title="Teacher sign-up">
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Full name">
+          <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" maxLength={100} required autoFocus className={inputClass} />
+        </Field>
+        <Field label="Email or phone number" hint="Use the one the school has for you.">
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required className={inputClass} />
+        </Field>
+        <Field label="Password" hint="At least 8 characters.">
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} maxLength={128} required className={inputClass} />
+        </Field>
+        <Field label="Password again">
+          <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required className={inputClass} />
+        </Field>
+        <Problem text={error} />
+        <Button type="submit" disabled={busy} className="w-full">Send request</Button>
+        <button type="button" onClick={onBack} className={linkClass}>Back to sign in</button>
+      </form>
+    </Card>
+  );
+};
+
+const SignIn: React.FC<{ onDone: (account: Account) => void; onSignUp: () => void }> = ({ onDone, onSignUp }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { error, busy, submit } = useSubmit(async () => {
@@ -98,6 +145,7 @@ const SignIn: React.FC<{ onDone: (account: Account) => void }> = ({ onDone }) =>
         </Field>
         <Problem text={error} />
         <Button type="submit" disabled={busy} className="w-full">Sign in</Button>
+        <button type="button" onClick={onSignUp} className={linkClass}>New teacher? Sign up</button>
       </form>
     </Card>
   );
@@ -136,6 +184,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [account, setAccount] = useState<Account | null>(null);
   const [status, setStatus] = useState<'checking' | 'ready' | 'unreachable'>('checking');
   const lastCheck = useRef(0);
+  const [signingUp, setSigningUp] = useState(false);
 
   const check = useCallback(async () => {
     lastCheck.current = Date.now();
@@ -188,7 +237,10 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </Card>
     );
   }
-  if (!account) return <SignIn onDone={setAccount} />;
+  if (!account) {
+    if (signingUp) return <SignUp onBack={() => setSigningUp(false)} />;
+    return <SignIn onDone={setAccount} onSignUp={() => setSigningUp(true)} />;
+  }
   if (account.mustChangePassword) {
     return (
       <Card title="Choose your own password">

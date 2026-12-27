@@ -15,12 +15,13 @@ export const RecordForm: React.FC<{
   button: string;
   title: string;
   fields: FieldDef[];
-  onSave: (values: Record<string, string>) => string | void;
+  onSave: (values: Record<string, string>) => string | void | Promise<string | void>;
   variant?: ButtonProps['variant'];
 }> = ({ button, title, fields, onSave, variant = 'secondary' }) => {
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const set = (name: string, value: string) => {
     setValues((prev) => ({ ...prev, [name]: value }));
@@ -33,14 +34,16 @@ export const RecordForm: React.FC<{
     setOpen(true);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = Object.fromEntries(fields.map((f) => [f.name, (values[f.name] ?? '').trim()]));
     const missing = fields.find((f) => !f.optional && !clean[f.name]);
     if (missing) return setError(`${missing.label} is required.`);
     const negative = fields.find((f) => f.type === 'number' && Number(clean[f.name]) < 0);
     if (negative) return setError(`${negative.label} cannot be negative.`);
-    const problem = onSave(clean);
+    setBusy(true);
+    const problem = await onSave(clean);
+    setBusy(false);
     if (problem) return setError(problem);
     setOpen(false);
   };
@@ -97,7 +100,7 @@ export const RecordForm: React.FC<{
           {error && <p role="alert" className="text-sm font-medium text-[#B91C1C]">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="primary">Save</Button>
+            <Button type="submit" variant="primary" disabled={busy}>Save</Button>
           </div>
         </form>
       </Modal>

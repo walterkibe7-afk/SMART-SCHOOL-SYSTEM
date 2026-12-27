@@ -113,7 +113,7 @@ export const TeachersDomain: React.FC = () => {
                         (s.teacherId === v.teacherId || `${s.grade}-${s.stream}` === v.classKey),
                     );
                     if (clash) return 'That teacher or class already has a lesson then.';
-                    addRecord('timetable', {
+                    return addRecord('timetable', {
                       ...toClass(v.classKey), teacherId: v.teacherId, day: v.day as TimetableSlot['day'],
                       period: v.period, subject: v.subject, room: v.room,
                     }, 'Teachers', `${v.subject} ${v.day} ${v.period}`);

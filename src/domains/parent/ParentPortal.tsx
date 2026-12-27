@@ -81,7 +81,7 @@ export const ParentPortal: React.FC = () => {
       ? state.guardians.find((g) => g.id === previewId) ?? state.guardians[0]
       : state.guardians.find((g) => g.id === parentId);
   const children = useMemo(
-    () => state.students.filter((s) => s.guardianId === parent?.id),
+    () => state.students.filter((s) => parent && s.guardianIds.includes(parent.id)),
     [state.students, parent?.id],
   );
 
@@ -216,8 +216,9 @@ export const ParentPortal: React.FC = () => {
           </div>
         </div>
 
+        {/* The payment is a mock, so a parent must not be able to clear their own balance with it. */}
         {child.feeBalanceKES > 0 ? (
-          <Button variant="accent" className="w-full" onClick={() => setPayOpen(true)}>
+          role === 'Admin' && <Button variant="accent" className="w-full" onClick={() => setPayOpen(true)}>
             {t.payBtn} · {formatKES(child.feeBalanceKES)}
           </Button>
         ) : (

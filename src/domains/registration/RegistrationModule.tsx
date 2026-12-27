@@ -14,6 +14,7 @@ import {
   toClassRecord,
   useSchool,
 } from '../../data/schoolData';
+import { LessonRegister } from './LessonRegister';
 import {
   Button,
   EmptyState,
@@ -28,29 +29,18 @@ import {
 
 type TabId = 'admit' | 'records' | 'register' | 'kemis';
 
-const LESSONS = [
-  'Lesson 1 (08:00)',
-  'Lesson 2 (08:40)',
-  'Lesson 3 (09:40)',
-  'Lesson 4 (10:20)',
-  'Lesson 5 (11:30)',
-  'Lesson 6 (14:00)',
-];
-
 export const RegistrationModule: React.FC = () => {
   const {
     state,
     role,
-    isOffline,
     activeTeacherId,
     canAccessClass,
     admitStudent,
     updateStudentStatus,
     updateStreamCapacity,
     updateKemisRecord,
-    submitClassRegister,
-    updateSameDayRegister,
-    adminCorrectRegister,
+    changeRegister,
+    today,
   } = useSchool();
 
   const canAdmit = role === 'Admin' || role === 'Registrar';
@@ -79,6 +69,8 @@ export const RegistrationModule: React.FC = () => {
 
   // --- TAB 1: ADMISSIONS ---
   const [admitName, setAdmitName] = useState('');
+  const [admitGender, setAdmitGender] = useState<'' | 'M' | 'F'>('');
+  const [admitting, setAdmitting] = useState(false);
   const [admitGrade, setAdmitGrade] = useState<GradeLevel>(1);
   const [passedInterview, setPassedInterview] = useState(false);
   const [overflowStream, setOverflowStream] = useState<StreamName>('Blue');
@@ -101,14 +93,21 @@ export const RegistrationModule: React.FC = () => {
     ? null
     : [...gradeStreamStatus].sort((a, b) => a.activeCount - b.activeCount)[0];
 
-  const handleAdmit = (overrideOverflow = false) => {
-    const res = admitStudent({
+  const handleAdmit = async (overrideOverflow = false) => {
+    if (!admitName.trim() || !admitGender) {
+      setAdmitMessage({ type: 'err', text: 'Enter the student\'s full name and gender.' });
+      return;
+    }
+    setAdmitting(true);
+    const res = await admitStudent({
       name: admitName,
+      gender: admitGender,
       grade: admitGrade,
       passedInterview,
       overrideOverflow,
       forcedStream: overrideOverflow ? overflowStream : undefined,
     });
+    setAdmitting(false);
     if (!res.ok) {
       setAdmitMessage({ type: 'err', text: res.error ?? 'Could not admit student.' });
       return;
@@ -118,6 +117,7 @@ export const RegistrationModule: React.FC = () => {
       text: `Admitted ${res.student!.name} · Admission No. ${res.student!.admissionNumber} · Assigned to Grade ${res.student!.grade} ${res.student!.stream}.`,
     });
     setAdmitName('');
+    setAdmitGender('');
     setPassedInterview(false);
   };
 
@@ -148,63 +148,8 @@ export const RegistrationModule: React.FC = () => {
     if (role === 'Admin') {
       return state.streams.map((s) => ({ grade: s.grade, stream: s.stream }));
     }
-    return activeTeacher?.assignedClasses ?? [];
-  }, [role, state.streams, activeTeacher]);
-
-  const [chosenClass, setRegClassKey] = useState('');
-  const classKeys = allowedClasses.map((c) => `${c.grade}-${c.stream}`);
-  const regClassKey = classKeys.includes(chosenClass) ? chosenClass : classKeys[0] ?? '';
-  const [regLesson, setRegLesson] = useState(LESSONS[0]);
-  const [regMarks, setRegMarks] = useState<Record<string, AttendanceMark>>({});
-  const [regBanner, setRegBanner] = useState<{ text: string; offline: boolean; error?: boolean } | null>(null);
-  // Marks belong to one class and lesson, so a change of teacher or class starts fresh
-  useEffect(() => {
-    setRegMarks({});
-    setRegBanner(null);
-  }, [regClassKey, regLesson, activeTeacherId]);
-
-  const [selectedGradeStr, selectedStreamStr] = regClassKey.split('-');
-  const selGrade = Number(selectedGradeStr) as GradeLevel;
-  const selStream = (selectedStreamStr as StreamName) || 'Blue';
-
-  const registerStudents = useMemo(
-    () =>
-      state.students
-        .filter((s) => s.grade === selGrade && s.stream === selStream && s.status === 'Active')
-        .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber)),
-    [state.students, selGrade, selStream],
-  );
-
-  const getMark = (adm: string): AttendanceMark => regMarks[adm] ?? 'Present';
-
-  const handleMark = (adm: string, status: AttendanceMark) => {
-    setRegMarks((prev) => ({ ...prev, [adm]: status }));
-  };
-
-  const handleSubmitRegister = () => {
-    const entries: RegisterEntry[] = registerStudents.map((s) => ({
-      admissionNumber: s.admissionNumber,
-      studentName: s.name,
-      status: getMark(s.admissionNumber),
-    }));
-    const res = submitClassRegister({
-      grade: selGrade,
-      stream: selStream,
-      lesson: regLesson,
-      date: getTodayISO(),
-      entries,
-    });
-    if (!res.ok) {
-      setRegBanner({ text: res.error ?? 'Could not submit.', offline: false, error: true });
-      return;
-    }
-    setRegBanner({
-      text: res.savedOffline
-        ? `Saved offline, will sync — Grade ${selGrade} ${selStream} · ${regLesson}.`
-        : `Register submitted — Grade ${selGrade} ${selStream} · ${regLesson}.`,
-      offline: res.savedOffline,
-    });
-  };
+    return [...(activeTeacher?.assignedClasses ?? []), ...state.timetable.filter((l) => l.teacherId === activeTeacher?.id)];
+  }, [role, state.streams, state.timetable, activeTeacher]);
 
   // History editing (same-day teacher edit OR admin-only correction with reason)
   const [editingSub, setEditingSub] = useState<RegisterSubmission | null>(null);
@@ -219,24 +164,14 @@ export const RegistrationModule: React.FC = () => {
     setEditError('');
   };
 
-  const saveEditSubmission = () => {
+  const saveEditSubmission = async () => {
     if (!editingSub) return;
-    const isToday = editingSub.date === getTodayISO();
-    if (isToday) {
-      const res = updateSameDayRegister(editingSub.id, editEntries);
-      if (!res.ok) {
-        setEditError(res.error ?? 'Could not update.');
-        return;
-      }
-      setEditingSub(null);
-    } else {
-      const res = adminCorrectRegister(editingSub.id, editEntries, correctionReason);
-      if (!res.ok) {
-        setEditError(res.error ?? 'Correction failed.');
-        return;
-      }
-      setEditingSub(null);
+    const res = await changeRegister(editingSub.id, editEntries, correctionReason);
+    if (!res.ok) {
+      setEditError(res.error ?? 'Could not save.');
+      return;
     }
+    setEditingSub(null);
   };
 
   // Visible submissions for history
@@ -348,6 +283,14 @@ export const RegistrationModule: React.FC = () => {
               />
             </Field>
 
+            <Field label="Gender">
+              <select value={admitGender} onChange={(e) => setAdmitGender(e.target.value as typeof admitGender)} className={inputClass}>
+                <option value="">Select…</option>
+                <option value="F">Girl</option>
+                <option value="M">Boy</option>
+              </select>
+            </Field>
+
             <Field label="Grade">
               <select
                 value={admitGrade}
@@ -399,6 +342,7 @@ export const RegistrationModule: React.FC = () => {
                   </select>
                   <Button
                     variant="accent"
+                    disabled={admitting}
                     onClick={() => handleAdmit(true)}
                   >
                     Approve overflow &amp; admit
@@ -408,7 +352,7 @@ export const RegistrationModule: React.FC = () => {
             )}
 
             {!allFull && (
-              <Button variant="primary" onClick={() => handleAdmit(false)} className="w-full sm:w-auto">
+              <Button variant="primary" disabled={admitting} onClick={() => handleAdmit(false)} className="w-full sm:w-auto">
                 Admit student &amp; assign {recommendedStream ? `Grade ${admitGrade} ${recommendedStream.stream}` : ''}
               </Button>
             )}
@@ -492,9 +436,6 @@ export const RegistrationModule: React.FC = () => {
                 );
               })}
             </div>
-            <p className="text-[12px] text-slate-500 pt-2 border-t border-slate-100">
-              Tip: Select <strong>Grade 2</strong> to preview the “No spots” registrar workflow (both streams are 10/10).
-            </p>
           </div>
         </div>
       )}
@@ -604,116 +545,7 @@ export const RegistrationModule: React.FC = () => {
       {/* ================= TAB 3: TEACHER CLASS REGISTER ================= */}
       {currentTab === 'register' && canTakeRegister && (
         <div className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <Field label="Class &amp; stream">
-                <select
-                  value={regClassKey}
-                  onChange={(e) => setRegClassKey(e.target.value)}
-                  className={inputClass}
-                >
-                  {allowedClasses.map((c) => (
-                    <option key={`${c.grade}-${c.stream}`} value={`${c.grade}-${c.stream}`}>
-                      Grade {c.grade} {c.stream}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Lesson">
-                <select
-                  value={regLesson}
-                  onChange={(e) => setRegLesson(e.target.value)}
-                  className={inputClass}
-                >
-                  {LESSONS.map((l) => (
-                    <option key={l} value={l}>{l}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Date">
-                <div className={`${inputClass} flex items-center bg-slate-50 font-mono tabular-nums text-slate-700`}>
-                  {formatDateDDMMYYYY(getTodayISO())}
-                </div>
-              </Field>
-            </div>
-
-            {regBanner && (
-              <div
-                className={`p-3.5 rounded-lg text-sm font-medium flex items-center gap-2 ${
-                  regBanner.error
-                    ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]'
-                    : regBanner.offline
-                    ? 'bg-[#FFFBEB] text-[#92400E] border border-[#FDE68A]'
-                    : 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]'
-                }`}
-              >
-                {regBanner.error ? <AlertTriangle className="w-4 h-4 shrink-0" /> : regBanner.offline ? <WifiOff className="w-4 h-4 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
-                <span>{regBanner.text}</span>
-              </div>
-            )}
-
-            <div className="divide-y divide-slate-100 border-t border-slate-200">
-              {registerStudents.length === 0 && (
-                <p className="py-4 text-sm text-slate-600">
-                  {allowedClasses.length === 0
-                    ? 'No classes are assigned to you. Ask an Admin to add you on the Teachers screen.'
-                    : 'This class has no active pupils yet.'}
-                </p>
-              )}
-              {registerStudents.map((stu) => {
-                const current = getMark(stu.admissionNumber);
-                return (
-                  <div
-                    key={stu.admissionNumber}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-mono tabular-nums font-semibold text-[#132A4A]">
-                        {stu.admissionNumber}
-                      </p>
-                      <p className="text-[15px] font-medium text-[#0C1C33] truncate">{stu.name}</p>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 sm:flex sm:gap-2 shrink-0">
-                      {(['Present', 'Absent', 'Late'] as AttendanceMark[]).map((mark) => {
-                        const selected = current === mark;
-                        const activeCls =
-                          mark === 'Present'
-                            ? 'bg-[#15803D] text-white border-[#15803D]'
-                            : mark === 'Absent'
-                              ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                              : 'bg-[#B45309] text-white border-[#B45309]';
-                        return (
-                          <button
-                            key={mark}
-                            type="button"
-                            onClick={() => handleMark(stu.admissionNumber, mark)}
-                            className={`min-h-[44px] px-4 rounded-lg text-[13px] font-medium border transition-colors cursor-pointer whitespace-nowrap ${
-                              selected
-                                ? activeCls
-                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                            }`}
-                          >
-                            {mark}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <p className="text-[13px] font-mono tabular-nums text-slate-600">
-                Present: {registerStudents.filter((s) => getMark(s.admissionNumber) === 'Present').length} ·
-                Absent: {registerStudents.filter((s) => getMark(s.admissionNumber) === 'Absent').length} ·
-                Late: {registerStudents.filter((s) => getMark(s.admissionNumber) === 'Late').length}
-              </p>
-              <Button variant={isOffline ? 'accent' : 'primary'} onClick={handleSubmitRegister} disabled={registerStudents.length === 0}>
-                {isOffline ? 'Save offline (will sync)' : 'Submit class register'}
-              </Button>
-            </div>
-          </div>
+          <LessonRegister />
 
           {/* Submitted Register History */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -730,8 +562,8 @@ export const RegistrationModule: React.FC = () => {
             ) : (
               <div className="divide-y divide-slate-100">
                 {visibleSubmissions.map((sub) => {
-                  const isToday = sub.date === getTodayISO();
-                  const canEdit = isToday || role === 'Admin';
+                  const isToday = sub.date === today;
+                  const canEdit = role === 'Admin' || (isToday && sub.teacherId === activeTeacherId);
                   const present = sub.entries.filter((e) => e.status === 'Present').length;
                   const absent = sub.entries.filter((e) => e.status === 'Absent').length;
                   const late = sub.entries.filter((e) => e.status === 'Late').length;
@@ -749,11 +581,6 @@ export const RegistrationModule: React.FC = () => {
                         </div>
                         <p className="mt-1 text-[13px] text-slate-600 font-mono tabular-nums">
                           {sub.teacherName} · {formatTimeEAT(sub.submittedAt)} · P:{present} A:{absent} L:{late}
-                          {sub.syncStatus === 'pending_offline' && (
-                            <span className="ml-2 text-[#B45309] font-sans font-medium">
-                              · Saved offline, will sync
-                            </span>
-                          )}
                         </p>
                         {sub.corrections.length > 0 && (
                           <p className="mt-1 text-[12px] text-[#1B3A61]">
@@ -781,14 +608,14 @@ export const RegistrationModule: React.FC = () => {
             open={Boolean(editingSub)}
             onClose={() => setEditingSub(null)}
             title={
-              editingSub?.date === getTodayISO()
+              editingSub?.date === today
                 ? `Edit register · Grade ${editingSub?.grade} ${editingSub?.stream}`
                 : `Admin correction · ${editingSub ? formatDateDDMMYYYY(editingSub.date) : ''}`
             }
           >
             {editingSub && (
               <div className="space-y-4">
-                {editingSub.date !== getTodayISO() && (
+                {editingSub.date !== today && (
                   <Field label="Reason for previous-day correction (required)">
                     <textarea
                       rows={2}

@@ -17,16 +17,25 @@ function Test-Container($name) { podman container exists $name; return $LASTEXIT
 # Through cmd, so a failure sets the exit code without stopping the script.
 function Test-Podman { cmd /c "podman info >nul 2>&1"; return $LASTEXITCODE -eq 0 }
 
+# Podman keeps separate containers and data for its root and normal users, and the default can
+# differ between programs on one computer. Two copies then fight over the same ports, so always use root's.
+function Select-Connection {
+    $name = 'podman-machine-default-root'
+    if ((podman system connection list --format '{{.Name}}') -contains $name) { $env:CONTAINER_CONNECTION = $name }
+}
+
 # Gets Podman answering: a new computer, a restart, or a machine left broken by sleep.
 function Start-Podman {
     if (-not (Get-Command podman -ErrorAction SilentlyContinue)) {
         throw 'Podman is not installed. Run "winget install RedHat.Podman", restart the computer, then try again.'
     }
+    Select-Connection
     if (Test-Podman) { return }
     if (-not (podman machine list -q)) {
         Write-Host 'Setting up Podman for the first time. This downloads its Linux system...'
         podman machine init
         Assert-Ok 'Setting up Podman (if it mentions WSL, run "wsl --install" as administrator and restart)'
+        Select-Connection
     }
     Write-Host 'Starting Podman...'
     cmd /c "podman machine start >nul 2>&1"
@@ -37,6 +46,13 @@ function Start-Podman {
     cmd /c "podman machine start >nul 2>&1"
     if (Test-Podman) { return }
     throw 'Podman still cannot be reached. Restart the computer and try again.'
+}
+
+# If Podman's machine restarts while WSL keeps running, port rules of old containers are left behind
+# and send the browser to addresses that no longer exist. Rebuild them from the running containers.
+function Reset-Ports {
+    podman machine ssh 'sudo iptables -t nat -S | awk ''/^-N NETAVARK-(DN-|HOSTPORT-DNAT)/{print $2}'' | xargs -r -n1 sudo iptables -t nat -F && sudo podman network reload --all' | Out-Null
+    Assert-Ok 'Refreshing the port rules'
 }
 
 Start-Podman
@@ -139,7 +155,7 @@ Assert-Ok 'Starting the API'
 Write-Host 'API running at http://127.0.0.1:3001/api/health'
 Write-Host 'No account yet? Run: powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -CreateAdmin'
 
-if ($NoWeb) { return }
+if ($NoWeb) { Reset-Ports; return }
 
 podman build -t mlimani-web $root
 Assert-Ok 'Building the front end'
@@ -151,4 +167,5 @@ podman run -d --replace --name mlimani-web --network $network -p "127.0.0.1:${We
     -e API_URL=http://mlimani-api:3001 -e CHOKIDAR_USEPOLLING=true `
     mlimani-web | Out-Null
 Assert-Ok "Starting the front end (is something else using port $WebPort?)"
+Reset-Ports
 Write-Host "App running at http://localhost:$WebPort"

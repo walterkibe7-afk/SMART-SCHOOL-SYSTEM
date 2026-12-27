@@ -10,6 +10,8 @@ interface Row {
   role: UserRole;
   mustChangePassword: boolean;
   disabled: boolean;
+  awaitingApproval: boolean;
+  teacherRecord: string | null;
 }
 
 // Admins are made only by the command on the server.
@@ -56,7 +58,7 @@ export const AccountsPage: React.FC = () => {
     }
   };
 
-  const change = async (user: Row, patch: { role?: UserRole; disabled?: boolean; resetPassword?: boolean }) => {
+  const change = async (user: Row, patch: { role?: UserRole; disabled?: boolean; resetPassword?: boolean; approve?: boolean }) => {
     setError('');
     try {
       const res = await api<{ temporaryPassword: string | null }>(`/api/users/${user.id}`, 'PATCH', patch);
@@ -87,11 +89,23 @@ export const AccountsPage: React.FC = () => {
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-[#0C1C33]">{u.name}{own && ' (you)'}</p>
                 <p className="text-[13px] font-mono text-slate-600 truncate">{u.username}</p>
-                <StatusLabel severity={u.disabled ? 'red' : u.mustChangePassword ? 'amber' : 'green'}>
-                  {u.disabled ? 'Disabled' : u.mustChangePassword ? 'Temporary password' : 'Active'}
+                <StatusLabel severity={u.disabled ? 'red' : u.awaitingApproval || u.mustChangePassword ? 'amber' : 'green'}>
+                  {u.awaitingApproval ? 'Signed up, awaiting approval' : u.disabled ? 'Disabled' : u.mustChangePassword ? 'Temporary password' : 'Active'}
                 </StatusLabel>
+                {u.awaitingApproval && (
+                  <p className="mt-1 text-[13px] text-slate-600">
+                    {u.teacherRecord
+                      ? `Approving opens the teacher record of ${u.teacherRecord}. Check this is really them.`
+                      : 'No teacher record has this email or phone number, so they would see no classes.'}
+                  </p>
+                )}
               </div>
-              {own ? (
+              {u.awaitingApproval ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" onClick={() => void change(u, { approve: true })}>Approve</Button>
+                  <Button size="sm" variant="secondary" onClick={() => void change(u, { approve: false })}>Reject</Button>
+                </div>
+              ) : own ? (
                 <p className="text-[13px] text-slate-500">{u.role}</p>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">

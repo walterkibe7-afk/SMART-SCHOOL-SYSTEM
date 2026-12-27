@@ -1,0 +1,131 @@
+//! Students, guardians, teachers, timetables and lesson registers.
+//! Every rule about who sees or changes them is enforced here, not in the browser.
+
+mod read;
+mod registers;
+mod write;
+
+use crate::{
+    auth::User,
+    error::{reject, Error, Result},
+    AppState,
+};
+use axum::{
+    http::StatusCode,
+    routing::{get, patch, post, put},
+    Router,
+};
+use chrono::{NaiveDate, TimeDelta, Utc};
+use serde_json::Value;
+use sqlx::PgPool;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/school", get(read::school))
+        .route("/api/students", post(write::admit))
+        .route("/api/students/{id}", patch(write::update_student))
+        .route("/api/students/{id}/payments", post(write::add_payment))
+        .route("/api/streams/{id}", patch(write::update_stream))
+        .route("/api/guardians", post(write::add_guardian))
+        .route("/api/teachers", post(write::add_teacher))
+        .route("/api/teachers/{id}/attendance", put(write::set_attendance))
+        .route("/api/timetable", post(write::add_lesson))
+        .route("/api/leave", post(write::request_leave))
+        .route("/api/leave/{id}", patch(write::decide_leave))
+        .route("/api/registers", post(registers::submit))
+        .route("/api/registers/{id}", put(registers::change))
+}
+
+/// The date at the school (Nairobi, UTC+3).
+fn today(state: &AppState) -> NaiveDate {
+    state.school_date.unwrap_or_else(|| (Utc::now() + TimeDelta::hours(3)).date_naive())
+}
+
+/// A temporary password gets nowhere, and only the listed roles get through.
+fn allow(user: &User, roles: &[&str]) -> Result<()> {
+    if user.must_change_password {
+        return reject(StatusCode::FORBIDDEN, "Change your temporary password first.");
+    }
+    if !roles.contains(&user.role.as_str()) {
+        return reject(StatusCode::FORBIDDEN, "Your role cannot do this.");
+    }
+    Ok(())
+}
+
+/// The teacher or guardian records carrying the account's email or phone number.
+async fn own_records(db: &PgPool, table: &'static str, user: &User) -> Result<Vec<String>> {
+    let query = match table {
+        "teachers" => "SELECT id::text FROM teachers WHERE email = $1 OR phone = $1 ORDER BY name",
+        _ => "SELECT id::text FROM guardians WHERE email = $1 OR phone = $1 ORDER BY name",
+    };
+    let rows: Vec<(String,)> = sqlx::query_as(query).bind(&user.username).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+/// Classes (as `5-Blue`) a teacher is assigned to or has lessons with.
+async fn classes_of(db: &PgPool, teacher_ids: &[String]) -> Result<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT grade || '-' || stream FROM teacher_classes WHERE teacher_id::text = ANY($1)
+         UNION SELECT grade || '-' || stream FROM timetable WHERE teacher_id::text = ANY($1)",
+    )
+    .bind(teacher_ids)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+fn optional(body: &Value, name: &str, max: usize) -> Result<String> {
+    let value = body[name].as_str().unwrap_or("").trim();
+    if value.chars().count() > max {
+        return reject(StatusCode::BAD_REQUEST, "A field is too long.");
+    }
+    Ok(value.to_owned())
+}
+
+fn required(body: &Value, name: &str, max: usize) -> Result<String> {
+    let value = optional(body, name, max)?;
+    if value.is_empty() {
+        return reject(StatusCode::BAD_REQUEST, "Fill in every required field.");
+    }
+    Ok(value)
+}
+
+fn one_of(body: &Value, name: &str, choices: &[&str]) -> Result<String> {
+    let value = required(body, name, 40)?;
+    if !choices.contains(&value.as_str()) {
+        return reject(StatusCode::BAD_REQUEST, "One of the choices is not valid.");
+    }
+    Ok(value)
+}
+
+fn date(value: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| Error::Rejected(StatusCode::BAD_REQUEST, "Enter a valid date."))
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+}
+
+/// Turns the database's refusal of a duplicate or a dangling link into an answer.
+fn refused(error: sqlx::Error, duplicate: &'static str) -> Error {
+    match error.as_database_error() {
+        Some(e) if e.is_unique_violation() => Error::Rejected(StatusCode::CONFLICT, duplicate),
+        Some(e) if e.is_foreign_key_violation() || e.is_check_violation() => {
+            Error::Rejected(StatusCode::BAD_REQUEST, "That choice is not valid.")
+        }
+        _ => error.into(),
+    }
+}
+
+async fn record(state: &AppState, user: &User, domain: &str, action: &str, detail: &str) -> Result<()> {
+    sqlx::query("INSERT INTO audit_log (actor, role, domain, action, detail) VALUES ($1, $2, $3, $4, $5)")
+        .bind(format!("{} ({})", user.name, user.role))
+        .bind(&user.role)
+        .bind(domain)
+        .bind(action)
+        .bind(detail)
+        .execute(&state.db)
+        .await?;
+    Ok(())
+}

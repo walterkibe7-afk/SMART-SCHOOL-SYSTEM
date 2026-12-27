@@ -11,7 +11,8 @@ School data still lives in each browser's `localStorage`, so **parents must not 
 ## How sign-in works
 
 - **Username and password.** Staff use their email address. Parents use their phone number (`+2547...`).
-- **No self-registration.** An Admin creates each account and gets a temporary password, shown once. The user must change it at first sign-in.
+- **An Admin creates each account** and gets a temporary password, shown once. The user must change it at first sign-in.
+- **Teachers may also sign themselves up** (`POST /api/auth/signup`, open to anyone). The account is always a Teacher and cannot sign in until an Admin approves it on the Accounts screen, which shows the teacher record it would open. Nobody else can self-register. At most 30 sign-ups an hour, and 100 waiting.
 - **Forgotten password:** an Admin resets it. No SMS or email provider is needed. SMS codes can be added later.
 - **Session:** a random token in an `HttpOnly`, `SameSite=Strict` cookie. Redis stores only the token's hash. It ends after 8 hours idle, or 7 days at most.
 - Disabling an account, resetting its password or changing its role ends all its sessions at once.

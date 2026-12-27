@@ -47,6 +47,7 @@ async fn server() -> Server {
         db: db.clone(),
         redis: redis.clone(),
         secure_cookie: false,
+        school_date: None,
     };
     Server { app: app(state), db, redis }
 }
@@ -254,6 +255,55 @@ async fn the_app_cannot_make_an_admin() {
     let created = server.post("/api/users", &admin, body).await;
     assert_eq!(created.status, 201);
     assert!(created.body["temporaryPassword"].is_string());
+}
+
+#[tokio::test]
+async fn a_sign_up_waits_for_an_admin() {
+    let server = server().await;
+    let (_, _, admin) = server.user("Admin").await;
+    let name = unique();
+    // Asking for another role changes nothing.
+    let body = json!({ "username": name, "name": "Jane", "password": PASSWORD, "role": "Admin" });
+    assert_eq!(server.send("POST", "/api/auth/signup", None, body, None).await.status, 202);
+
+    let waiting = server.login(&name, PASSWORD).await;
+    assert_eq!((waiting.status, waiting.cookie), (403, None));
+    assert_eq!(server.login(&name, "not the password").await.status, 401);
+
+    let list = server.get("/api/users", &admin).await;
+    let row = list.body["users"].as_array().unwrap().iter().find(|u| u["username"] == name.as_str()).unwrap().clone();
+    assert_eq!((row["role"].as_str(), row["awaitingApproval"].as_bool()), (Some("Teacher"), Some(true)));
+    let id = row["id"].as_str().unwrap();
+
+    // Nothing but a decision applies to it.
+    assert_eq!(server.patch(id, &admin, json!({ "resetPassword": true })).await.status, 404);
+    assert_eq!(server.patch(id, &admin, json!({ "approve": true })).await.status, 200);
+    assert_eq!(server.login(&name, PASSWORD).await.body["role"], "Teacher");
+    // An approved account cannot be rejected, which would delete it.
+    assert_eq!(server.patch(id, &admin, json!({ "approve": false })).await.status, 404);
+}
+
+#[tokio::test]
+async fn a_sign_up_can_be_rejected_and_cannot_take_over_an_account() {
+    let server = server().await;
+    let (_, _, admin) = server.user("Admin").await;
+    let (_, taken, _) = server.user("Bursar").await;
+    let body = json!({ "username": taken, "name": "Impostor", "password": "another password" });
+    // The same answer as for a new name, and the account is untouched.
+    assert_eq!(server.send("POST", "/api/auth/signup", None, body, None).await.status, 202);
+    assert_eq!(server.login(&taken, "another password").await.status, 401);
+    assert_eq!(server.login(&taken, PASSWORD).await.body["role"], "Bursar");
+
+    let name = unique();
+    let body = json!({ "username": name, "name": "Jane", "password": PASSWORD });
+    assert_eq!(server.send("POST", "/api/auth/signup", None, body, None).await.status, 202);
+    let list = server.get("/api/users", &admin).await;
+    let row = list.body["users"].as_array().unwrap().iter().find(|u| u["username"] == name.as_str()).unwrap().clone();
+    assert_eq!(server.patch(row["id"].as_str().unwrap(), &admin, json!({ "approve": false })).await.status, 200);
+    assert_eq!(server.login(&name, PASSWORD).await.status, 401);
+
+    let short = json!({ "username": unique(), "name": "Jane", "password": "short" });
+    assert_eq!(server.send("POST", "/api/auth/signup", None, short, None).await.status, 400);
 }
 
 #[tokio::test]

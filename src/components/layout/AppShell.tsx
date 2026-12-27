@@ -17,8 +17,6 @@ import {
   History,
   Menu,
   X,
-  Wifi,
-  WifiOff,
   RotateCcw,
   KeyRound,
   UserCog,
@@ -57,7 +55,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { role, isOffline, setIsOffline, pendingSyncCount, resetDemoData, userName } = useSchool();
+  const { role, resetDemoData, userName } = useSchool();
   const { signOut } = useAuth();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
@@ -132,20 +130,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsOffline(!isOffline)}
-            title="Toggle simulated offline mode"
-            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-[13px] font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              isOffline
-                ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]'
-                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-            }`}
-          >
-            {isOffline ? <WifiOff className="w-4 h-4" /> : <Wifi className="w-4 h-4 text-[#15803D]" />}
-            <span className="hidden sm:inline">{isOffline ? 'Offline' : 'Online'}</span>
-          </button>
-
           <span className="hidden sm:inline text-[13px] font-medium text-[#0C1C33] max-w-[220px] truncate">{userName}</span>
           <button
             type="button"
@@ -170,29 +154,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <PasswordForm onDone={() => setPasswordOpen(false)} onCancel={() => setPasswordOpen(false)} cancelLabel="Cancel" />
       </Modal>
 
-      {/* Offline Banner */}
-      {isOffline && (
-        <div
-          role="status"
-          className="bg-[#92400E] text-white px-4 py-2.5 text-[13px] font-medium flex flex-wrap items-center justify-between gap-2"
-        >
-          <div className="flex items-center gap-2">
-            <WifiOff className="w-4 h-4 shrink-0" />
-            <span>
-              Offline mode active. Changes are saved on this device and will sync when back online.
-              {pendingSyncCount > 0 && ` (${pendingSyncCount} waiting to sync)`}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsOffline(false)}
-            className="text-[12px] font-semibold underline underline-offset-2 cursor-pointer whitespace-nowrap"
-          >
-            Reconnect &amp; sync
-          </button>
-        </div>
-      )}
-
       {/* Body Layout */}
       <div className="flex-1 flex min-w-0">
         {/* Desktop Sidebar */}
@@ -212,7 +173,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="w-full flex items-center gap-2 px-2 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0C1C33] hover:bg-slate-100 rounded-lg cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear all data</span>
+                <span>Clear browser data</span>
               </button>}
             </div>
           </aside>
@@ -249,7 +210,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="mt-4 flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium text-slate-600 border border-slate-200 rounded-lg cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Clear all data</span>
+                <span>Clear browser data</span>
               </button>}
             </div>
           </div>

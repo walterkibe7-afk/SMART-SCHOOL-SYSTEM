@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { useAuth } from '../auth';
+import { api, useAuth } from '../auth';
 
 // ============================================================================
 // 1. CORE TYPES & ROLES
@@ -94,7 +94,9 @@ export interface Student {
   status: StudentStatus;
   dateAdmitted: string; // YYYY-MM-DD
   passedInterview: boolean;
+  /** The first of guardianIds: what the screens show. */
   guardianId: string;
+  guardianIds: string[];
   transportRouteId: string | null;
   boardingStatus: 'Day' | 'Lunch Program';
   healthNote: string;
@@ -146,6 +148,7 @@ export interface SchoolNotice {
 }
 
 export interface RegisterEntry {
+  studentId: string;
   admissionNumber: string;
   studentName: string;
   status: AttendanceMark;
@@ -167,6 +170,8 @@ export interface RegisterSubmission {
   stream: StreamName;
   teacherId: string;
   teacherName: string;
+  subject: string;
+  period: string;
   submittedAt: string; // ISO
   syncStatus: 'synced' | 'pending_offline';
   entries: RegisterEntry[];
@@ -753,12 +758,35 @@ export type SchoolState = ReturnType<typeof buildSeedState>;
 
 const STORAGE_KEY = 'mlimani_ridge_sms_v2';
 
+// These live in the database. They are never written to the browser.
+const SERVER_KEYS = [
+  'students', 'guardians', 'teachers', 'timetable', 'streams', 'leaveRequests', 'registerSubmissions',
+] as const;
+
+type ServerRecords = Pick<SchoolState, (typeof SERVER_KEYS)[number]>;
+
+interface ServerData extends ServerRecords {
+  today: string;
+  teacherId: string | null;
+  guardianId: string | null;
+  auditLogs: AuditLogEntry[];
+}
+
+function browserOnly(state: Partial<SchoolState>) {
+  const copy: Record<string, unknown> = { ...state };
+  SERVER_KEYS.forEach((key) => delete copy[key]);
+  return copy as Partial<SchoolState>;
+}
+
+export type Outcome = { ok: boolean; error?: string };
+
 // ============================================================================
 // 5. REACT CONTEXT & STATE MUTATIONS
 // ============================================================================
 
 export interface AdmitStudentPayload {
   name: string;
+  gender: 'M' | 'F';
   grade: GradeLevel;
   passedInterview: boolean;
   forcedStream?: StreamName;
@@ -767,7 +795,7 @@ export interface AdmitStudentPayload {
 
 export interface AdmitStudentResult {
   ok: boolean;
-  student?: Student;
+  student?: { name: string; admissionNumber: string; grade: GradeLevel; stream: StreamName };
   error?: string;
 }
 
@@ -784,29 +812,26 @@ export interface SchoolContextValue {
   syncDomain: (domain: DomainKey) => void;
   syncAll: () => void;
   resetDemoData: () => void;
-  // Who is using the app until real login exists ('' when no such record yet)
+  /** The school's date, from the server. */
+  today: string;
+  /** The teacher record of the signed-in teacher, or empty. */
   activeTeacherId: string;
   /** The guardian record of the signed-in parent, or empty. */
   parentId: string;
   userName: string;
   canAccessClass: (grade: GradeLevel, stream: StreamName) => boolean;
-  addRecord: <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => void;
+  addRecord: <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => Promise<string | void>;
   saveMenuDay: (menu: MenuDay) => void;
-  assignStudent: (studentId: string, patch: { guardianId?: string; transportRouteId?: string | null }) => void;
+  assignStudent: (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) => void;
   // Registration
-  admitStudent: (payload: AdmitStudentPayload) => AdmitStudentResult;
+  admitStudent: (payload: AdmitStudentPayload) => Promise<AdmitStudentResult>;
   updateStudentStatus: (admissionNumber: string, status: StudentStatus) => void;
   updateStreamCapacity: (grade: GradeLevel, stream: StreamName, newCapacity: number) => void;
   updateKemisRecord: (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => void;
-  submitClassRegister: (params: {
-    grade: GradeLevel;
-    stream: StreamName;
-    lesson: string;
-    date: string;
-    entries: RegisterEntry[];
-  }) => { ok: boolean; savedOffline: boolean; id: string; error?: string };
-  updateSameDayRegister: (submissionId: string, entries: RegisterEntry[]) => { ok: boolean; error?: string };
-  adminCorrectRegister: (submissionId: string, entries: RegisterEntry[], reason: string) => { ok: boolean; error?: string };
+  /** Ticked pupils are present, late ones late, and the rest absent. */
+  submitClassRegister: (lessonId: string, present: string[], late: string[]) => Promise<Outcome>;
+  /** A reason is needed once the day of the register has passed. */
+  changeRegister: (id: string, entries: RegisterEntry[], reason: string) => Promise<Outcome>;
   // Finance
   matchPayment: (paymentId: string, admissionNumber: string) => void;
   sendStkPushMock: (admissionNumber: string, phone: string, amountKES: number) => MpesaPayment;
@@ -847,11 +872,6 @@ const SchoolContext = createContext<SchoolContextValue | null>(null);
 
 // Name of the selected teacher or parent, so audit entries and SMS show who acted
 const sessionNames: Partial<Record<UserRole, string>> = {};
-// Kenyan numbers compare the same written as 07..., 2547... or +2547...
-const samePhone = (phone: string, username: string) => {
-  const digits = (x: string) => x.replace(/\D/g, '').replace(/^0(?=\d{9}$)/, '254');
-  return username.startsWith('+') && digits(phone) === digits(username);
-};
 const nameFor = (role: UserRole) => sessionNames[role] ?? role;
 
 function makeAudit(role: UserRole, domain: string, action: string, detail: string): AuditLogEntry {
@@ -884,54 +904,103 @@ function applyFee(prev: SchoolState, studentId: string, amountKES: number): Scho
 
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<SchoolState>(() => {
+    const fresh = buildSeedState();
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        return JSON.parse(saved) as SchoolState;
-      }
+      if (saved) return { ...fresh, ...browserOnly(JSON.parse(saved) as SchoolState) };
     } catch {
       // ignore corrupted storage
     }
-    return buildSeedState();
+    return fresh;
   });
 
   const { account } = useAuth();
   const role = account.role;
   const [isOffline, setIsOffline] = useState<boolean>(false);
 
-  // Until teachers and guardians are in the database, an account is matched to its
-  // record on this browser by email or phone. With no match it sees no records.
-  const isOwn = (record: { email: string; phone: string }) =>
-    record.email.trim().toLowerCase() === account.username || samePhone(record.phone, account.username);
-  const activeTeacher = role === 'Teacher' ? state.teachers.find(isOwn) : undefined;
+  const [server, setServer] = useState<ServerData | null>(null);
+  const [loadError, setLoadError] = useState('');
+
+  const reload = useCallback(async () => {
+    try {
+      const data = await api<ServerData>('/api/school');
+      const records = Object.fromEntries(SERVER_KEYS.map((key) => [key, data[key]])) as ServerRecords;
+      const now = new Date().toISOString();
+      setState((prev) => ({
+        ...prev,
+        ...records,
+        lastSynced: { ...prev.lastSynced, registration: now, students: now, teachers: now, parent: now },
+      }));
+      setServer(data);
+      setLoadError('');
+    } catch (problem) {
+      setLoadError(problem instanceof Error ? problem.message : String(problem));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    window.addEventListener('focus', reload);
+    return () => window.removeEventListener('focus', reload);
+  }, [reload]);
+
+  /** Sends a change to the server, then reads back what is now true. */
+  const send = useCallback(
+    async (path: string, method: string, body: unknown): Promise<Outcome> => {
+      try {
+        await api(path, method, body);
+        return { ok: true };
+      } catch (problem) {
+        return { ok: false, error: problem instanceof Error ? problem.message : String(problem) };
+      } finally {
+        await reload();
+      }
+    },
+    [reload],
+  );
+  /** For buttons with nowhere of their own to show a failure. */
+  const sendOrWarn = useCallback(
+    (path: string, method: string, body: unknown) =>
+      void send(path, method, body).then((res) => res.ok || window.alert(res.error)),
+    [send],
+  );
+
+  const activeTeacher = state.teachers.find((t) => t.id === server?.teacherId);
   const activeTeacherId = activeTeacher?.id ?? '';
-  const parentId = (role === 'Parent' ? state.guardians.find(isOwn)?.id : undefined) ?? '';
+  const parentId = server?.guardianId ?? '';
+  const today = server?.today ?? getTodayISO();
 
   const userName = `${account.name} (${role})`;
   sessionNames[role] = userName;
 
-  // A teacher only reaches their assigned classes; with no teacher record, none
+  // A teacher reaches the classes they are assigned to or have lessons with
   const canAccessClass = useCallback(
     (grade: GradeLevel, stream: StreamName) =>
       role !== 'Teacher' ||
-      Boolean(activeTeacher?.assignedClasses.some((c) => c.grade === grade && c.stream === stream)),
-    [role, activeTeacher],
+      [...(activeTeacher?.assignedClasses ?? []), ...state.timetable.filter((l) => l.teacherId === activeTeacher?.id)].some(
+        (c) => c.grade === grade && c.stream === stream,
+      ),
+    [role, activeTeacher, state.timetable],
   );
 
   // Loans past their due date show as overdue
-  const today = getTodayISO();
   const viewState = useMemo<SchoolState>(
     () => ({
       ...state,
       libraryLoans: state.libraryLoans.map((l) =>
         l.status === 'Borrowed' && l.dueDate < today ? { ...l, status: 'Overdue' } : l,
       ),
+      auditLogs: [...(server?.auditLogs ?? []), ...state.auditLogs].sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
     }),
-    [state, today],
+    [state, today, server],
   );
 
   const addRecord = useCallback(
-    <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => {
+    async <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => {
+      if (key === 'guardians' || key === 'teachers' || key === 'timetable') {
+        const res = await send(`/api/${key}`, 'POST', record);
+        return res.ok ? undefined : res.error;
+      }
       const id = `${key}-${Date.now()}`;
       setState((prev) => {
         const next = {
@@ -940,13 +1009,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           auditLogs: [makeAudit(role, domain, 'Record Added', label), ...prev.auditLogs],
         } as SchoolState;
         // Keep both sides of a link in step
-        if (key === 'guardians') {
-          const ids = (record as unknown as Guardian).studentIds;
-          next.students = next.students.map((s) => (ids.includes(s.id) ? { ...s, guardianId: id } : s));
-          next.guardians = next.guardians.map((g) =>
-            g.id === id ? g : { ...g, studentIds: g.studentIds.filter((x) => !ids.includes(x)) },
-          );
-        }
         if (key === 'routes') {
           const { assignedBusId } = record as unknown as TransportRoute;
           next.buses = next.buses.map((b) => (b.id === assignedBusId ? { ...b, routeId: id } : b));
@@ -958,7 +1020,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return next;
       });
     },
-    [role],
+    [role, send],
   );
 
   const saveMenuDay = useCallback(
@@ -976,419 +1038,120 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const assignStudent = useCallback(
-    (studentId: string, patch: { guardianId?: string; transportRouteId?: string | null }) => {
-      setState((prev) => ({
-        ...prev,
-        students: prev.students.map((s) => (s.id === studentId ? { ...s, ...patch } : s)),
-        guardians:
-          patch.guardianId === undefined
-            ? prev.guardians
-            : prev.guardians.map((g) => ({
-                ...g,
-                studentIds:
-                  g.id === patch.guardianId
-                    ? [...new Set([...g.studentIds, studentId])]
-                    : g.studentIds.filter((x) => x !== studentId),
-              })),
-        auditLogs: [makeAudit(role, 'Students & Parents', 'Student Links Updated', studentId), ...prev.auditLogs],
-      }));
-    },
-    [role],
+    (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) =>
+      sendOrWarn(`/api/students/${studentId}`, 'PATCH', patch),
+    [sendOrWarn],
   );
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(browserOnly(state)));
     } catch {
-      // storage quota safe
+      // storage full or blocked
     }
   }, [state]);
 
-  // Auto-sync queued offline items when coming back online
-  useEffect(() => {
-    if (!isOffline) {
-      setState((prev) => {
-        const hasPendingReg = prev.registerSubmissions.some((r) => r.syncStatus === 'pending_offline');
-        const hasPendingSms = prev.smsLogs.some((m) => m.status === 'Queued offline');
-        if (!hasPendingReg && !hasPendingSms) return prev;
-        const now = new Date().toISOString();
-        return {
-          ...prev,
-          registerSubmissions: prev.registerSubmissions.map((r) =>
-            r.syncStatus === 'pending_offline' ? { ...r, syncStatus: 'synced' } : r,
-          ),
-          smsLogs: prev.smsLogs.map((m) =>
-            m.status === 'Queued offline' ? { ...m, status: 'Delivered' } : m,
-          ),
-          lastSynced: {
-            ...prev.lastSynced,
-            registration: now,
-            students: now,
-          },
-          auditLogs: [
-            makeAudit(role, 'System', 'Offline Queue Synced', 'Pending class registers and queued SMS delivered.'),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    }
-  }, [isOffline, role]);
-
-  const pendingSyncCount =
-    state.registerSubmissions.filter((r) => r.syncStatus === 'pending_offline').length +
-    state.smsLogs.filter((m) => m.status === 'Queued offline').length;
+  const pendingSyncCount = state.smsLogs.filter((m) => m.status === 'Queued offline').length;
 
   const syncDomain = useCallback((domain: DomainKey) => {
-    if (isOffline) return;
-    setState((prev) => ({
-      ...prev,
-      lastSynced: { ...prev.lastSynced, [domain]: new Date().toISOString() },
-    }));
-  }, [isOffline]);
+    void reload();
+    setState((prev) => ({ ...prev, lastSynced: { ...prev.lastSynced, [domain]: new Date().toISOString() } }));
+  }, [reload]);
 
-  const syncAll = useCallback(() => {
-    if (isOffline) return;
-    const now = new Date().toISOString();
-    setState((prev) => ({
-      ...prev,
-      registerSubmissions: prev.registerSubmissions.map((r) => ({ ...r, syncStatus: 'synced' })),
-      smsLogs: prev.smsLogs.map((m) => (m.status === 'Queued offline' ? { ...m, status: 'Delivered' } : m)),
-      lastSynced: {
-        registration: now,
-        finance: now,
-        teachers: now,
-        transport: now,
-        students: now,
-        kitchen: now,
-        sports: now,
-        uniform: now,
-        books: now,
-        library: now,
-        exams: now,
-        parent: now,
-        audit: now,
-      },
-    }));
-  }, [isOffline]);
+  const syncAll = useCallback(() => void reload(), [reload]);
 
+  // Clears only what is still kept in this browser.
   const resetDemoData = useCallback(() => {
-    const fresh = buildSeedState();
-    setState(fresh);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    } catch {
-      // ignore
-    }
-  }, []);
+    setState(buildSeedState());
+    void reload();
+  }, [reload]);
 
   const admitStudent = useCallback(
-    (payload: AdmitStudentPayload): AdmitStudentResult => {
-      if (!payload.name.trim()) {
-        return { ok: false, error: 'Please enter the student full name.' };
+    async (payload: AdmitStudentPayload): Promise<AdmitStudentResult> => {
+      try {
+        const student = await api<NonNullable<AdmitStudentResult['student']> & { id: string }>('/api/students', 'POST', {
+          ...payload,
+          forcedStream: payload.overrideOverflow ? payload.forcedStream : undefined,
+        });
+        // Invoices are still kept in the browser until finance moves over.
+        const fee = GRADE_TERM_FEES[student.grade];
+        setState((prev) => ({
+          ...prev,
+          invoices: [
+            {
+              id: `inv-${student.id}`,
+              invoiceNumber: `INV-26-${student.admissionNumber.slice(-3)}`,
+              studentId: student.id,
+              admissionNumber: student.admissionNumber,
+              studentName: student.name,
+              grade: student.grade,
+              term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
+              totalKES: fee,
+              paidKES: 0,
+              dueDate: addDaysISO(getTodayISO(), 21),
+              status: 'Partial',
+            },
+            ...prev.invoices,
+          ],
+        }));
+        await reload();
+        return { ok: true, student };
+      } catch (problem) {
+        return { ok: false, error: problem instanceof Error ? problem.message : String(problem) };
       }
-      if (!payload.passedInterview) {
-        return { ok: false, error: 'Confirm the student passed the interview before admitting.' };
-      }
-
-      const gradeStreams = state.streams.filter((s) => s.grade === payload.grade);
-      const counts = gradeStreams.map((sc) => {
-        const activeCount = state.students.filter(
-          (st) => st.grade === payload.grade && st.stream === sc.stream && st.status === 'Active',
-        ).length;
-        return { ...sc, activeCount, freeSpots: sc.capacity - activeCount };
-      });
-
-      const available = counts.filter((c) => c.freeSpots > 0).sort((a, b) => a.activeCount - b.activeCount);
-
-      let chosenStream: StreamName | undefined;
-      if (available.length > 0) {
-        chosenStream = available[0].stream;
-      } else if (payload.overrideOverflow && payload.forcedStream) {
-        chosenStream = payload.forcedStream;
-      } else {
-        return {
-          ok: false,
-          error: `No spots available in Grade ${payload.grade}. Choose an overflow decision below.`,
-        };
-      }
-
-      const admNum = `MR-${CURRENT_YEAR}-${String(state.nextAdmSeq).padStart(3, '0')}`;
-      const newId = `stu-${state.nextAdmSeq}`;
-      const baseFee = GRADE_TERM_FEES[payload.grade];
-
-      const newStudent: Student = {
-        id: newId,
-        admissionNumber: admNum,
-        name: payload.name.trim(),
-        gender: 'M',
-        grade: payload.grade,
-        stream: chosenStream,
-        year: CURRENT_YEAR,
-        term: CURRENT_TERM,
-        status: 'Active',
-        dateAdmitted: getTodayISO(),
-        passedInterview: true,
-        guardianId: '',
-        transportRouteId: null,
-        boardingStatus: 'Lunch Program',
-        healthNote: 'Pending intake review',
-        disciplineNote: 'Good standing',
-        feeBalanceKES: baseFee,
-        termFeeKES: baseFee,
-        feePaidKES: 0,
-        kemis: {
-          admissionNumber: admNum,
-          upi: '',
-          status: 'Not registered',
-          dateRegistered: '',
-          note: 'Newly admitted — pending UPI registration.',
-        },
-      };
-
-      setState((prev) => ({
-        ...prev,
-        students: [newStudent, ...prev.students],
-        nextAdmSeq: prev.nextAdmSeq + 1,
-        streams:
-          payload.overrideOverflow && chosenStream
-            ? prev.streams.map((sc) =>
-                sc.grade === payload.grade && sc.stream === chosenStream && sc.capacity <= counts.find((c) => c.stream === chosenStream)!.activeCount
-                  ? { ...sc, capacity: sc.capacity + 1 }
-                  : sc,
-              )
-            : prev.streams,
-        invoices: [
-          {
-            id: `inv-${newId}`,
-            invoiceNumber: `INV-26-${1100 + prev.nextAdmSeq}`,
-            studentId: newId,
-            admissionNumber: admNum,
-            studentName: newStudent.name,
-            grade: newStudent.grade,
-            term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-            totalKES: baseFee,
-            paidKES: 0,
-            dueDate: addDaysISO(getTodayISO(), 21),
-            status: 'Partial',
-          },
-          ...prev.invoices,
-        ],
-        auditLogs: [
-          makeAudit(
-            role,
-            'Registration',
-            'Student Admitted',
-            `${newStudent.name} (${admNum}) placed in Grade ${newStudent.grade} ${chosenStream}${payload.overrideOverflow ? ' [Capacity expanded]' : ''}.`,
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
-
-      return { ok: true, student: newStudent };
     },
-    [state.streams, state.students, state.nextAdmSeq, role],
+    [reload],
+  );
+
+  const changeStudent = useCallback(
+    (admissionNumber: string, patch: object) => {
+      const student = state.students.find((s) => s.admissionNumber === admissionNumber);
+      if (student) sendOrWarn(`/api/students/${student.id}`, 'PATCH', patch);
+    },
+    [state.students, sendOrWarn],
   );
 
   const updateStudentStatus = useCallback(
-    (admissionNumber: string, status: StudentStatus) => {
-      setState((prev) => {
-        const target = prev.students.find((s) => s.admissionNumber === admissionNumber);
-        if (!target) return prev;
-        return {
-          ...prev,
-          students: prev.students.map((s) =>
-            s.admissionNumber === admissionNumber ? { ...s, status } : s,
-          ),
-          auditLogs: [
-            makeAudit(
-              role,
-              'Registration',
-              'Student Status Updated',
-              `${target.name} (${admissionNumber}) changed from ${target.status} to ${status}.`,
-            ),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (admissionNumber: string, status: StudentStatus) => changeStudent(admissionNumber, { status }),
+    [changeStudent],
   );
 
   const updateStreamCapacity = useCallback(
     (grade: GradeLevel, stream: StreamName, newCapacity: number) => {
-      setState((prev) => ({
-        ...prev,
-        streams: prev.streams.map((s) =>
-          s.grade === grade && s.stream === stream ? { ...s, capacity: Math.max(1, newCapacity) } : s,
-        ),
-        auditLogs: [
-          makeAudit(role, 'Registration', 'Stream Capacity Changed', `Grade ${grade} ${stream} set to ${newCapacity} spots.`),
-          ...prev.auditLogs,
-        ],
-      }));
+      const found = state.streams.find((s) => s.grade === grade && s.stream === stream);
+      if (found) sendOrWarn(`/api/streams/${found.id}`, 'PATCH', { capacity: Math.max(1, newCapacity) });
     },
-    [role],
+    [state.streams, sendOrWarn],
   );
 
   const updateKemisRecord = useCallback(
     (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => {
-      setState((prev) => ({
-        ...prev,
-        students: prev.students.map((s) =>
-          s.admissionNumber === admissionNumber
-            ? { ...s, kemis: { ...s.kemis, ...patch } }
-            : s,
-        ),
-        auditLogs: [
-          makeAudit(
-            role,
-            'KEMIS',
-            'KEMIS Record Updated',
-            `${admissionNumber} updated (${patch.status ?? 'fields edited'}${patch.upi ? ` · UPI ${patch.upi}` : ''}).`,
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
+      const student = state.students.find((s) => s.admissionNumber === admissionNumber);
+      if (student) changeStudent(admissionNumber, { kemis: { ...student.kemis, ...patch } });
     },
-    [role],
+    [state.students, changeStudent],
   );
 
   const submitClassRegister = useCallback(
-    (params: { grade: GradeLevel; stream: StreamName; lesson: string; date: string; entries: RegisterEntry[] }) => {
-      const id = `reg-${Date.now()}`;
-      const teacherName = activeTeacher?.name ?? account.name;
-      const savedOffline = isOffline;
-      const fail = (error: string) => ({ ok: false, error, savedOffline: false, id: '' });
-      if (!canAccessClass(params.grade, params.stream)) return fail('This class is not assigned to you.');
-      if (params.entries.length === 0) return fail('This class has no active pupils.');
-      const taken = state.registerSubmissions.some(
-        (r) => r.date === params.date && r.lesson === params.lesson && r.grade === params.grade && r.stream === params.stream,
-      );
-      if (taken) return fail('A register for this class and lesson is already submitted. Edit it below.');
-      const newSub: RegisterSubmission = {
-        id,
-        date: params.date,
-        lesson: params.lesson,
-        grade: params.grade,
-        stream: params.stream,
-        teacherId: activeTeacherId,
-        teacherName,
-        submittedAt: new Date().toISOString(),
-        syncStatus: savedOffline ? 'pending_offline' : 'synced',
-        entries: params.entries,
-        corrections: [],
-      };
-      setState((prev) => ({
-        ...prev,
-        registerSubmissions: [newSub, ...prev.registerSubmissions],
-        lastSynced: savedOffline
-          ? prev.lastSynced
-          : { ...prev.lastSynced, registration: new Date().toISOString() },
-        auditLogs: [
-          makeAudit(
-            role,
-            'Registration',
-            savedOffline ? 'Register Saved Offline' : 'Class Register Submitted',
-            `Grade ${params.grade} ${params.stream} · ${params.lesson} · ${params.entries.length} students.`,
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
-      return { ok: true, savedOffline, id };
-    },
-    [state.registerSubmissions, activeTeacher, activeTeacherId, canAccessClass, isOffline, role],
+    (lessonId: string, present: string[], late: string[]) => send('/api/registers', 'POST', { lessonId, present, late }),
+    [send],
   );
 
-  const updateSameDayRegister = useCallback(
-    (submissionId: string, entries: RegisterEntry[]) => {
-      const target = state.registerSubmissions.find((r) => r.id === submissionId);
-      if (!target) return { ok: false, error: 'Register not found.' };
-      if (target.date !== getTodayISO() && role !== 'Admin') {
-        return { ok: false, error: 'Teachers can only edit registers on the same day.' };
-      }
-      if (!canAccessClass(target.grade, target.stream)) {
-        return { ok: false, error: 'This class is not assigned to you.' };
-      }
-      setState((prev) => ({
-        ...prev,
-        registerSubmissions: prev.registerSubmissions.map((r) =>
-          r.id === submissionId
-            ? {
-                ...r,
-                entries,
-                syncStatus: isOffline ? 'pending_offline' : 'synced',
-                submittedAt: new Date().toISOString(),
-              }
-            : r,
-        ),
-        auditLogs: [
-          makeAudit(
-            role,
-            'Registration',
-            'Same-Day Register Updated',
-            `Grade ${target.grade} ${target.stream} · ${target.lesson} (${formatDateDDMMYYYY(target.date)}).`,
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
-      return { ok: true };
-    },
-    [state.registerSubmissions, role, isOffline, canAccessClass],
-  );
-
-  const adminCorrectRegister = useCallback(
-    (submissionId: string, entries: RegisterEntry[], reason: string) => {
-      if (role !== 'Admin') {
-        return { ok: false, error: 'Only Admin can correct previous-day registers.' };
-      }
-      if (!reason.trim()) {
-        return { ok: false, error: 'A correction reason is required.' };
-      }
-      const target = state.registerSubmissions.find((r) => r.id === submissionId);
-      if (!target) return { ok: false, error: 'Register not found.' };
-      const changedCount = entries.filter((e) => {
-        const old = target.entries.find((x) => x.admissionNumber === e.admissionNumber);
-        return old && old.status !== e.status;
-      }).length;
-
-      setState((prev) => ({
-        ...prev,
-        registerSubmissions: prev.registerSubmissions.map((r) =>
-          r.id === submissionId
-            ? {
-                ...r,
-                entries,
-                corrections: [
-                  {
-                    id: `cor-${Date.now()}`,
-                    correctedBy: nameFor(role),
-                    correctedAt: new Date().toISOString(),
-                    reason: reason.trim(),
-                    changedCount,
-                  },
-                  ...r.corrections,
-                ],
-              }
-            : r,
-        ),
-        auditLogs: [
-          makeAudit(
-            role,
-            'Registration',
-            'Admin Register Correction',
-            `Grade ${target.grade} ${target.stream} (${formatDateDDMMYYYY(target.date)}) · ${changedCount} changed. Reason: ${reason.trim()}`,
-          ),
-          ...prev.auditLogs,
-        ],
-      }));
-      return { ok: true };
-    },
-    [state.registerSubmissions, role],
+  const changeRegister = useCallback(
+    (id: string, entries: RegisterEntry[], reason: string) =>
+      send(`/api/registers/${id}`, 'PUT', {
+        marks: Object.fromEntries(entries.map((e) => [e.studentId, e.status])),
+        reason,
+      }),
+    [send],
   );
 
   // Finance
   const matchPayment = useCallback(
     (paymentId: string, admissionNumber: string) => {
+      const paid = state.payments.find((p) => p.id === paymentId);
+      const owner = state.students.find((s) => s.admissionNumber === admissionNumber);
+      if (paid && owner) sendOrWarn(`/api/students/${owner.id}/payments`, 'POST', { amount: paid.amountKES });
       setState((prev) => {
         const payment = prev.payments.find((p) => p.id === paymentId);
         const student = prev.students.find((s) => s.admissionNumber === admissionNumber);
@@ -1407,13 +1170,14 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
       });
     },
-    [role],
+    [role, state.payments, state.students, sendOrWarn],
   );
 
   const sendStkPushMock = useCallback(
     (admissionNumber: string, phone: string, amountKES: number): MpesaPayment => {
       const code = `UKR${Math.floor(1000 + Math.random() * 8999)}X${String.fromCharCode(65 + Math.floor(Math.random() * 25))}`;
       const student = state.students.find((s) => s.admissionNumber === admissionNumber);
+      if (student) sendOrWarn(`/api/students/${student.id}/payments`, 'POST', { amount: amountKES });
       const payment: MpesaPayment = {
         id: `pay-${Date.now()}`,
         receiptCode: code,
@@ -1439,7 +1203,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       return payment;
     },
-    [state.students, role],
+    [state.students, role, sendOrWarn],
   );
 
   const addExpense = useCallback(
@@ -1505,53 +1269,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Teachers
   const updateTeacherAttendance = useCallback(
-    (teacherId: string, status: Teacher['attendanceToday']) => {
-      setState((prev) => ({
-        ...prev,
-        teachers: prev.teachers.map((t) =>
-          t.id === teacherId ? { ...t, attendanceToday: status } : t,
-        ),
-        auditLogs: [
-          makeAudit(role, 'Teachers', 'Attendance Updated', `Teacher ${teacherId} marked ${status}.`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (teacherId: string, status: Teacher['attendanceToday']) =>
+      sendOrWarn(`/api/teachers/${teacherId}/attendance`, 'PUT', { status }),
+    [sendOrWarn],
   );
 
   const decideLeave = useCallback(
-    (leaveId: string, status: 'Approved' | 'Rejected') => {
-      setState((prev) => {
-        const lv = prev.leaveRequests.find((l) => l.id === leaveId);
-        return {
-          ...prev,
-          leaveRequests: prev.leaveRequests.map((l) => (l.id === leaveId ? { ...l, status } : l)),
-          teachers: lv
-            ? prev.teachers.map((t) => (t.id === lv.teacherId ? { ...t, leaveStatus: status === 'Approved' ? 'Approved' : 'None' } : t))
-            : prev.teachers,
-          auditLogs: [
-            makeAudit(role, 'Teachers', `Leave ${status}`, `${lv?.teacherName ?? ''} · ${lv?.type ?? ''} leave.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (leaveId: string, status: 'Approved' | 'Rejected') => sendOrWarn(`/api/leave/${leaveId}`, 'PATCH', { status }),
+    [sendOrWarn],
   );
 
   const requestLeave = useCallback(
-    (leave: Omit<LeaveRequest, 'id' | 'status'>) => {
-      setState((prev) => ({
-        ...prev,
-        leaveRequests: [{ ...leave, id: `lv-${Date.now()}`, status: 'Pending' }, ...prev.leaveRequests],
-        auditLogs: [
-          makeAudit(role, 'Teachers', 'Leave Requested', `${leave.teacherName} (${formatDateDDMMYYYY(leave.startDate)} – ${formatDateDDMMYYYY(leave.endDate)}).`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (leave: Omit<LeaveRequest, 'id' | 'status'>) => sendOrWarn('/api/leave', 'POST', leave),
+    [sendOrWarn],
   );
 
   // Transport
@@ -2008,6 +1738,17 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return list.sort((a, b) => rank[a.urgency] - rank[b.urgency]);
   }, [viewState]);
 
+  // Screens wait for the database, so they never show an empty school by mistake.
+  if (!server) {
+    return React.createElement(
+      'div',
+      { className: 'min-h-screen flex flex-col items-center justify-center gap-3 p-4 text-sm text-slate-600' },
+      React.createElement('p', null, loadError || 'Loading school records…'),
+      loadError &&
+        React.createElement('button', { type: 'button', className: 'underline font-medium', onClick: () => void reload() }, 'Try again'),
+    );
+  }
+
   return React.createElement(
     SchoolContext.Provider,
     {
@@ -2020,6 +1761,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncDomain,
         syncAll,
         resetDemoData,
+        today,
         activeTeacherId,
         parentId,
         userName,
@@ -2032,8 +1774,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateStreamCapacity,
         updateKemisRecord,
         submitClassRegister,
-        updateSameDayRegister,
-        adminCorrectRegister,
+        changeRegister,
         matchPayment,
         sendStkPushMock,
         addExpense,
