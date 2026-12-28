@@ -71,7 +71,7 @@ Each phase ends with a working app and its own pull request into `main`.
 4. **Registers and teachers:** attendance, corrections, leave, timetable.
 5. **Finance:** fees, invoices, payments, expenses, approvals.
 6. **Everything else:** exams, transport, kitchen, sports, uniform, books, library, parent portal.
-7. **Go live:** remove `localStorage` data, backups with a tested restore, hosting, HTTPS.
+7. **Go live:** backups with a tested restore, hosting, HTTPS.
 
 While phases 3 to 6 are in progress, `useSchool()` keeps its current shape, so screens change little as each area moves to the API.
 

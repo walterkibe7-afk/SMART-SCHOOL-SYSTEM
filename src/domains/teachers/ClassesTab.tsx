@@ -79,9 +79,16 @@ export const ClassesTab: React.FC = () => {
                   <p className="p-3 text-sm text-slate-600">No subject teachers yet. Use “Assign subject” above.</p>
                 )}
                 {subjects.map((x) => {
-                  const hasLessons = state.timetable.some(
-                    (l) => l.grade === c.grade && l.stream === c.stream && l.subject.toLowerCase() === x.subject.toLowerCase(),
+                  const inThis = (l: (typeof state.timetable)[number]) =>
+                    l.grade === c.grade && l.stream === c.stream && l.subject.toLowerCase() === x.subject.toLowerCase();
+                  const lessons = state.timetable.filter(inThis);
+                  // Someone already teaching at one of these times cannot take the subject over.
+                  const busy = new Set(
+                    state.timetable
+                      .filter((l) => !inThis(l) && lessons.some((own) => own.day === l.day && own.period === l.period))
+                      .map((l) => l.teacherId),
                   );
+                  const free = state.teachers.filter((t) => t.id !== x.teacherId && !busy.has(t.id)).length;
                   return (
                     <div key={x.id} className="p-3 flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
                       <p className="font-medium text-[#0C1C33] sm:w-56 shrink-0">{x.subject}</p>
@@ -93,9 +100,17 @@ export const ClassesTab: React.FC = () => {
                             value={x.teacherId}
                             onChange={(e) => void run(c.id, setSubjectTeacher(c.id, x.subject, e.target.value))}
                           >
-                            {state.teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                            {state.teachers.map((t) => {
+                              const taken = t.id !== x.teacherId && busy.has(t.id);
+                              return (
+                                <option key={t.id} value={t.id} disabled={taken}>
+                                  {t.name}{taken ? ' (busy at these times)' : ''}
+                                </option>
+                              );
+                            })}
                           </select>
-                          {!hasLessons && (
+                          <span className="text-[12px] text-slate-500 sm:w-24 shrink-0">{free} free</span>
+                          {lessons.length === 0 && (
                             <Button size="sm" variant="secondary" onClick={() => void run(c.id, setSubjectTeacher(c.id, x.subject, ''))}>
                               Remove
                             </Button>

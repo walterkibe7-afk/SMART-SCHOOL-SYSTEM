@@ -17,10 +17,10 @@ import {
   History,
   Menu,
   X,
-  RotateCcw,
   KeyRound,
   UserCog,
   UserRound,
+  LogOut,
 } from 'lucide-react';
 import {
   ROLE_HOME,
@@ -57,7 +57,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { role, resetDemoData, userName } = useSchool();
+  const { role, userName } = useSchool();
   const { signOut } = useAuth();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
@@ -125,7 +125,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
           <Link
             to={ROLE_HOME[role]}
-            className="text-[17px] font-semibold tracking-tight text-[#0C1C33] whitespace-nowrap shrink-0"
+            className="min-w-0 truncate text-[15px] sm:text-[17px] font-semibold tracking-tight text-[#0C1C33]"
           >
             Mlimani Ridge School
           </Link>
@@ -145,9 +145,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <button
             type="button"
             onClick={() => void signOut().catch((e) => window.alert(e.message))}
-            className="min-h-[40px] px-3 rounded-lg border border-slate-300 text-[13px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            aria-label="Sign out"
+            title="Sign out"
+            className="min-w-[40px] min-h-[40px] px-2 sm:px-3 inline-flex items-center justify-center rounded-lg border border-slate-300 text-[13px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
           >
-            Sign out
+            <LogOut className="w-4 h-4 sm:hidden" />
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </header>
@@ -169,14 +172,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </p>
                 <p className="text-[12px] text-slate-500">Term 3 · 2026 · Nairobi</p>
               </div>
-              {role === 'Admin' && <button
-                type="button"
-                onClick={resetDemoData}
-                className="w-full flex items-center gap-2 px-2 py-2 text-[12px] font-medium text-slate-500 hover:text-[#0C1C33] hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear browser data</span>
-              </button>}
             </div>
           </aside>
         )}
@@ -203,17 +198,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 </button>
               </div>
               <div className="flex-1">{renderNavLinks(() => setMobileMenuOpen(false))}</div>
-              {role === 'Admin' && <button
-                type="button"
-                onClick={() => {
-                  resetDemoData();
-                  setMobileMenuOpen(false);
-                }}
-                className="mt-4 flex items-center gap-2 px-3 py-2.5 text-[13px] font-medium text-slate-600 border border-slate-200 rounded-lg cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Clear browser data</span>
-              </button>}
             </div>
           </div>
         )}
@@ -250,7 +234,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 }`}
               >
                 <Icon className={`w-5 h-5 ${active ? 'text-[#B46910]' : ''}`} />
-                <span className="truncate max-w-[90%]">{item.label.split(' ')[0]}</span>
+                <span className="truncate max-w-[90%]">{item.path === '/portal' ? 'Portal' : item.label.split(' ')[0]}</span>
               </Link>
             );
           })}

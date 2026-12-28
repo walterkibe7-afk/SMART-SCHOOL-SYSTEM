@@ -7,11 +7,12 @@ import { LeaveRequest } from '../../data/schoolData';
 import { PageHeader, SegmentedTabs, StatCard, StatusLabel } from '../../components/ui';
 import { LessonRegister } from '../registration/LessonRegister';
 import { TimetableGrid, codeFor } from './TimetableGrid';
+import { MARK_FILL } from './schoolDay';
 
 type Tab = 'today' | 'class' | 'timetable' | 'leave';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MARK_STYLE = { Present: 'text-[#15803D]', Late: 'text-[#B45309]', Absent: 'text-[#B91C1C]' };
+const badge = 'inline-flex items-center justify-center w-7 h-7 rounded-md border text-[12px] font-bold no-underline';
 
 const box = 'bg-white border border-slate-200 rounded-xl';
 
@@ -62,6 +63,7 @@ export const TeacherPortal: React.FC = () => {
     todays.flatMap((r) => r.entries.filter((e) => e.studentId === studentId).map((e) => e.status));
   const away = pupils.filter((p) => marksOf(p.id).includes('Absent'));
   const late = pupils.filter((p) => marksOf(p.id).includes('Late'));
+  const present = pupils.filter((p) => marksOf(p.id).length > 0 && marksOf(p.id).every((m) => m === 'Present'));
   const myLeave = state.leaveRequests.filter((l) => l.teacherId === me.id);
   const notes = classRegisters.filter((r) => r.note).slice(0, 20);
 
@@ -75,10 +77,10 @@ export const TeacherPortal: React.FC = () => {
 
       <SegmentedTabs
         tabs={[
-          { id: 'today', label: 'My lessons', count: myLessons.length },
-          ...(myClass ? [{ id: 'class', label: 'My class', count: pupils.length }] : []),
-          { id: 'timetable', label: 'My timetable' },
-          { id: 'leave', label: 'Leave', count: myLeave.filter((l) => l.status === 'Pending').length },
+          { id: 'today', label: 'Lessons' },
+          ...(myClass ? [{ id: 'class', label: 'My class' }] : []),
+          { id: 'timetable', label: 'Timetable' },
+          { id: 'leave', label: 'Leave', count: myLeave.filter((l) => l.status === 'Pending').length || undefined },
         ]}
         active={tab}
         onChange={(id) => setTab(id as Tab)}
@@ -109,11 +111,14 @@ export const TeacherPortal: React.FC = () => {
           {myClasses.map((c) => {
             const list = pupilsOf(c.grade, c.stream);
             return (
-              <details key={`${c.grade}-${c.stream}`} className={`${box} p-4`}>
-                <summary className="cursor-pointer text-sm font-semibold text-[#0C1C33] min-h-[32px]">
-                  Grade {c.grade} {c.stream} · {list.length} pupils
+              <details key={`${c.grade}-${c.stream}`} className={`${box} group`}>
+                {/* The whole card opens the list, and says so */}
+                <summary className="list-none cursor-pointer p-4 flex items-center justify-between gap-3 text-sm font-semibold text-[#0C1C33]">
+                  <span>Grade {c.grade} {c.stream} · {list.length} pupils</span>
+                  <span className="text-[13px] font-medium text-[#1B3A61] underline group-open:hidden">Show pupils</span>
+                  <span className="hidden text-[13px] font-medium text-[#1B3A61] underline group-open:inline">Hide</span>
                 </summary>
-                <ol className="mt-2 divide-y divide-slate-100 text-sm">
+                <ol className="px-4 pb-3 divide-y divide-slate-100 text-sm">
                   {list.map((p, i) => (
                     <li key={p.id} className="py-1.5 flex gap-3">
                       <span className="w-6 text-right text-slate-500">{i + 1}.</span>
@@ -137,18 +142,17 @@ export const TeacherPortal: React.FC = () => {
       {tab === 'class' && myClass && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <StatCard
-              label="Registers taken today"
-              value={isToday ? `${todays.length}/${classLessons.length}` : '—'}
-              sublabel={isToday ? undefined : 'No school today'}
-            />
-            <StatCard label="Absent from a lesson" value={String(away.length)} severity={away.length ? 'red' : 'green'} />
-            <StatCard label="Late to a lesson" value={String(late.length)} severity={late.length ? 'amber' : 'green'} />
+            <StatCard label="Present at every lesson so far" value={String(present.length)} valueClass="text-[#15803D]" />
+            <StatCard label="Late to a lesson" value={String(late.length)} severity="amber" />
+            <StatCard label="Absent from a lesson" value={String(away.length)} severity="red" />
           </div>
 
           <section className={`${box} overflow-hidden`}>
             <h2 className="px-4 py-3 text-base font-semibold text-[#0C1C33] border-b border-slate-200">
               Attendance {isToday ? 'today' : `on ${shown.name}`}
+              <span className="block text-[12px] font-normal text-slate-500">
+                {isToday ? `${todays.length} of ${classLessons.length} registers taken` : 'No school today'}
+              </span>
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full text-[13px] border-collapse">
@@ -172,7 +176,7 @@ export const TeacherPortal: React.FC = () => {
                         return (
                           <td key={l.id} className="text-center py-2 px-2">
                             {mark ? (
-                              <abbr title={mark} className={`font-bold no-underline ${MARK_STYLE[mark]}`}>{mark[0]}</abbr>
+                              <abbr title={mark} className={`${badge} ${MARK_FILL[mark]}`}>{mark[0]}</abbr>
                             ) : (
                               <span className="text-slate-300" aria-label="Not taken">·</span>
                             )}
@@ -184,8 +188,14 @@ export const TeacherPortal: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            <p className="px-4 py-2 text-[12px] text-slate-500 border-t border-slate-200">
-              P present · L late · A absent · a dot means no register yet
+            <p className="px-4 py-2 text-[12px] text-slate-600 border-t border-slate-200 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {(['Present', 'Late', 'Absent'] as const).map((m) => (
+                <span key={m} className="inline-flex items-center gap-1.5">
+                  <span aria-hidden="true" className={`${badge} ${MARK_FILL[m]}`}>{m[0]}</span>
+                  {m}
+                </span>
+              ))}
+              <span>· A dot means no register yet</span>
             </p>
           </section>
 

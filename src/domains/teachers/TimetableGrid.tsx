@@ -112,19 +112,28 @@ export const TimetableGrid: React.FC = () => {
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
-        <select
+        {classes.length + teachers.length > 1 && <select
           aria-label="Timetable"
           className={`${inputClass} sm:max-w-sm`}
           value={picked || fallback}
           onChange={(e) => setPicked(e.target.value)}
         >
-          <optgroup label="Classes">
-            {classes.map((c) => <option key={c.id} value={`class:${c.id}`}>Grade {c.grade} {c.stream}</option>)}
-          </optgroup>
-          <optgroup label="Teachers">
-            {teachers.map((t) => <option key={t.id} value={`teacher:${t.id}`}>{t.name}</option>)}
-          </optgroup>
-        </select>
+          {role === 'Admin' ? (
+            <>
+              <optgroup label="Classes">
+                {classes.map((c) => <option key={c.id} value={`class:${c.id}`}>Grade {c.grade} {c.stream}</option>)}
+              </optgroup>
+              <optgroup label="Teachers">
+                {teachers.map((t) => <option key={t.id} value={`teacher:${t.id}`}>{t.name}</option>)}
+              </optgroup>
+            </>
+          ) : (
+            <>
+              {teachers.map((t) => <option key={t.id} value={`teacher:${t.id}`}>My lessons</option>)}
+              {classes.map((c) => <option key={c.id} value={`class:${c.id}`}>My class: Grade {c.grade} {c.stream}</option>)}
+            </>
+          )}
+        </select>}
         <Button variant="secondary" size="sm" disabled={lessons.length === 0} onClick={() => window.print()}>
           <Printer className="w-4 h-4" />
           Print

@@ -7,7 +7,7 @@ pub mod users;
 
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, Request, State},
-    http::StatusCode,
+    http::{header, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
@@ -60,7 +60,14 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn(auth::same_origin))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(state.clone(), log_request))
+        .layer(middleware::map_response(no_store))
         .with_state(state)
+}
+
+/// School records must not be left in a browser's cache.
+async fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// One line per request. The query string is left out: it can hold personal data.

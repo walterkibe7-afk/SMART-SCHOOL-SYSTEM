@@ -91,7 +91,9 @@ export const StatCard: React.FC<{
   value: string;
   sublabel?: string;
   severity?: StatusSeverity;
-}> = ({ label, value, sublabel, severity }) => {
+  /** Overrides the colour the severity would give the value. */
+  valueClass?: string;
+}> = ({ label, value, sublabel, severity, valueClass }) => {
   const valueColor =
     severity === 'red'
       ? 'text-[#B91C1C]'
@@ -101,7 +103,7 @@ export const StatCard: React.FC<{
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
       <p className="text-[13px] font-medium text-slate-600">{label}</p>
-      <p className={`mt-1.5 text-2xl sm:text-[26px] font-semibold tracking-tight font-mono tabular-nums ${valueColor}`}>
+      <p className={`mt-1.5 text-2xl sm:text-[26px] font-semibold tracking-tight font-mono tabular-nums ${valueClass ?? valueColor}`}>
         {value}
       </p>
       {sublabel && <p className="mt-1 text-[12px] text-slate-500">{sublabel}</p>}

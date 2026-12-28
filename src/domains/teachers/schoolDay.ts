@@ -32,5 +32,12 @@ export const lessonEnd = (start: string) => {
   return [Math.floor(end / 60), end % 60].map((part) => String(part).padStart(2, '0')).join(':');
 };
 
+/** The colour of each register mark, the same wherever marks are shown. */
+export const MARK_FILL = {
+  Present: 'bg-[#15803D] border-[#15803D] text-white',
+  Late: 'bg-[#B45309] border-[#B45309] text-white',
+  Absent: 'bg-[#B91C1C] border-[#B91C1C] text-white',
+};
+
 export const PERIODS = SCHOOL_DAY.filter((c) => !c.pause);
 export const PERIOD_STARTS = PERIODS.map((c) => c.start);

@@ -107,3 +107,11 @@ fn old_log_files_are_deleted() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     assert!(logged(&dir).contains(r#""event":"hello""#));
 }
+
+#[tokio::test]
+async fn answers_are_never_to_be_cached() {
+    let (router, _) = server("nostore", Ok(()), Ok(()));
+    let request = Request::builder().uri("/api/health").body(Body::empty()).unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.headers()["cache-control"], "no-store");
+}

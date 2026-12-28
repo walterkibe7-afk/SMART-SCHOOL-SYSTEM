@@ -616,7 +616,7 @@ export function toClassRecord(student: Student): ClassRecord {
 // ============================================================================
 
 export const ROLE_ROUTES: Record<UserRole, string[]> = {
-  Admin: [
+  Admin: ['/register', 
     '/',
     '/accounts',
     '/audit',
@@ -634,7 +634,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
     '/parent',
   ],
   Registrar: ['/registration', '/students'],
-  Teacher: ['/portal', '/exams'],
+  Teacher: ['/portal', '/register', '/exams'],
   Bursar: ['/finance'],
   'Exams officer': ['/exams', '/registration'],
   'Transport officer': ['/transport'],
@@ -772,9 +772,10 @@ function buildSeedState() {
 
 export type SchoolState = ReturnType<typeof buildSeedState>;
 
-const STORAGE_KEY = 'mlimani_ridge_sms_v2';
+// Nothing is saved in the browser. This removes the copy that earlier versions kept there.
+localStorage.removeItem('mlimani_ridge_sms_v2');
 
-// These live in the database. They are never written to the browser.
+// These are read from the database.
 const SERVER_KEYS = [
   'students', 'guardians', 'teachers', 'timetable', 'streams', 'classSubjects', 'leaveRequests', 'registerSubmissions',
 ] as const;
@@ -788,12 +789,6 @@ interface ServerData extends ServerRecords {
   teacherId: string | null;
   guardianId: string | null;
   auditLogs: AuditLogEntry[];
-}
-
-function browserOnly(state: Partial<SchoolState>) {
-  const copy: Record<string, unknown> = { ...state };
-  SERVER_KEYS.forEach((key) => delete copy[key]);
-  return copy as Partial<SchoolState>;
 }
 
 export type Outcome = { ok: boolean; error?: string };
@@ -829,7 +824,6 @@ export interface SchoolContextValue {
   pendingSyncCount: number;
   syncDomain: (domain: DomainKey) => void;
   syncAll: () => void;
-  resetDemoData: () => void;
   /** The school's date, from the server. */
   today: string;
   /** The school's time of day as HH:MM, counted on from the server's: the device's clock is never read. */
@@ -927,16 +921,7 @@ function applyFee(prev: SchoolState, studentId: string, amountKES: number): Scho
 }
 
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<SchoolState>(() => {
-    const fresh = buildSeedState();
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return { ...fresh, ...browserOnly(JSON.parse(saved) as SchoolState) };
-    } catch {
-      // ignore corrupted storage
-    }
-    return fresh;
-  });
+  const [state, setState] = useState<SchoolState>(buildSeedState);
 
   const { account } = useAuth();
   const role = account.role;
@@ -1084,14 +1069,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [sendOrWarn],
   );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(browserOnly(state)));
-    } catch {
-      // storage full or blocked
-    }
-  }, [state]);
-
   const pendingSyncCount = state.smsLogs.filter((m) => m.status === 'Queued offline').length;
 
   const syncDomain = useCallback((domain: DomainKey) => {
@@ -1100,12 +1077,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [reload]);
 
   const syncAll = useCallback(() => void reload(), [reload]);
-
-  // Clears only what is still kept in this browser.
-  const resetDemoData = useCallback(() => {
-    setState(buildSeedState());
-    void reload();
-  }, [reload]);
 
   const admitStudent = useCallback(
     async (payload: AdmitStudentPayload): Promise<AdmitStudentResult> => {
@@ -1827,7 +1798,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pendingSyncCount,
         syncDomain,
         syncAll,
-        resetDemoData,
         today,
         schoolTime,
         activeTeacherId,

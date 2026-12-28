@@ -26,7 +26,7 @@ The app asks everyone to sign in. With it running, create the first Admin (it as
 powershell -ExecutionPolicy Bypass -File scripts\app.ps1 -CreateAdmin
 ```
 
-The Admin creates all other accounts on the **Accounts** screen. Teachers can also use **Sign up** on the sign-in page; an Admin then approves or rejects the request there. The app cannot create or promote an Admin: for another one, run the same command again. Do not give parents accounts yet: school records are still stored in each browser. See [docs/login-plan.md](docs/login-plan.md).
+The Admin creates all other accounts on the **Accounts** screen. Teachers can also use **Sign up** on the sign-in page; an Admin then approves or rejects the request there. The app cannot create or promote an Admin: for another one, run the same command again. Do not give parents accounts yet: not every screen is restricted by the server yet. See [docs/login-plan.md](docs/login-plan.md).
 
 A teacher or parent account shows the records of the teacher or guardian with the same email or phone number.
 
@@ -68,9 +68,9 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 ## What Is Mocked (No Backend / No External API Calls)
 
-1. **Where records are kept**: Accounts, students, guardians, teachers, timetables, leave requests and lesson registers are in PostgreSQL. Finance, transport, kitchen, sports, uniform, books, library, exams and notices are still in the browser's `localStorage` (`mlimani_ridge_sms_v2`) and will move in later stages. There is no offline mode.
-2. **Access to records**: The server decides who sees and changes the records it holds. The screens still kept in the browser are only restricted by the browser.
+1. **Where records are kept**: Accounts, students, guardians, teachers, timetables, leave requests and lesson registers are in PostgreSQL. Nothing is saved in the browser. Finance, transport, kitchen, sports, uniform, books, library, exams and notices are not in the database yet, so whatever is entered there is lost when the page is reloaded. There is no offline mode.
+2. **Access to records**: The server decides who sees and changes the records it holds. The screens not yet in the database are only restricted by the browser.
 3. **M-Pesa Paybill & STK Push**: Paybill `408210` payments, unmatched queue, and the **STK Push request** button are simulated locally with generated receipt codes—no Safaricom Daraja API calls are made.
 4. **SMS Gateway**: Sending messages logs them locally as `Delivered` without calling an SMS provider.
 5. **KEMIS Portal**: UPI records and verification notes are stored locally without connecting to the Ministry of Education KEMIS/NEMIS API.
-6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen. An Admin can use **Clear browser data** in the sidebar to empty the browser-kept screens (database records are not touched).
+6. **Starting data**: The app starts with no records, only the class streams and fee amounts set in `src/data/schoolData.ts`. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen.

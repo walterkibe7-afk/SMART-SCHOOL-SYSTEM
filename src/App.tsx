@@ -8,6 +8,7 @@ import { RoleGuard } from './components/layout/RoleGuard';
 import { AdminDashboard } from './domains/admin/AdminDashboard';
 import { AuditLogPage } from './domains/admin/AuditLogPage';
 import { RegistrationModule } from './domains/registration/RegistrationModule';
+import { RegisterPage } from './domains/registration/RegisterPage';
 import { FinanceDomain } from './domains/finance/FinanceDomain';
 import { TeachersDomain } from './domains/teachers/TeachersDomain';
 import { TransportDomain } from './domains/transport/TransportDomain';
@@ -41,6 +42,14 @@ export default function App() {
                 element={
                   <RoleGuard path="/portal">
                     <TeacherPortal />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/register/:lessonId"
+                element={
+                  <RoleGuard path="/register">
+                    <RegisterPage />
                   </RoleGuard>
                 }
               />
