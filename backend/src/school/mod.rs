@@ -1,8 +1,18 @@
 //! Students, guardians, teachers, timetables and lesson registers.
 //! Every rule about who sees or changes them is enforced here, not in the browser.
 
+pub mod dummy;
+mod calendar;
+mod departments;
+mod exams;
+mod fees;
+mod parents;
+mod payments;
 mod read;
+mod records;
 mod registers;
+mod results;
+mod trips;
 mod write;
 
 use crate::{
@@ -12,7 +22,7 @@ use crate::{
 };
 use axum::{
     http::StatusCode,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 use chrono::{NaiveDate, NaiveTime, TimeDelta, Utc};
@@ -24,7 +34,32 @@ pub fn routes() -> Router<AppState> {
         .route("/api/school", get(read::school))
         .route("/api/students", post(write::admit))
         .route("/api/students/{id}", patch(write::update_student))
-        .route("/api/students/{id}/payments", post(write::add_payment))
+        .route("/api/fees/{grade}", put(fees::set))
+        .route("/api/term", post(fees::start_term))
+        .route("/api/payments", post(payments::add))
+        .route("/api/payments/{id}", patch(payments::assign))
+        .route("/api/exams", post(exams::add))
+        .route("/api/exams/{id}/marks", put(exams::mark))
+        .route("/api/exam-timetable", post(exams::timetable))
+        .route("/api/exams/{id}/supervisor", put(exams::supervisor))
+        .route("/api/exams/{id}/absences/{student}", put(exams::absence))
+        .route("/api/exams/{id}/submit", post(exams::submit))
+        .route("/api/exams/{id}/reopen", post(exams::reopen))
+        .route("/api/results/publish", post(results::publish))
+        .route("/api/results/withdraw", post(results::withdraw))
+        .route("/api/results/remarks/{student}", put(results::remark))
+        .route("/api/departments", post(departments::add))
+        .route("/api/departments/{id}", delete(departments::remove))
+        .route("/api/calendar", post(calendar::add))
+        .route("/api/calendar/{id}", delete(calendar::remove))
+        .route("/api/trips", post(trips::start))
+        .route("/api/trips/{id}/end", post(trips::end))
+        .route("/api/trips/{id}/pupils/{student}", put(trips::mark))
+        .route("/api/parent-notes", post(parents::send_note))
+        .route("/api/parent-notes/{id}/read", post(parents::read_note))
+        .route("/api/records/{kind}", post(records::add))
+        .route("/api/records/{kind}/{id}", patch(records::change))
+        .route("/api/records/{kind}/{id}/issue", post(records::issue))
         .route("/api/streams/{id}", patch(write::update_stream))
         .route("/api/streams/{id}/class-teacher", put(write::set_class_teacher))
         .route("/api/streams/{id}/subjects", put(write::set_subject_teacher))
@@ -59,14 +94,33 @@ fn allow(user: &User, roles: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// The teacher or guardian records carrying the account's email or phone number.
+/// The teacher or guardian records carrying the account's email or phone number. A family account
+/// opens the records of both parents, with the one signed in first.
 async fn own_records(db: &PgPool, table: &'static str, user: &User) -> Result<Vec<String>> {
     let query = match table {
         "teachers" => "SELECT id::text FROM teachers WHERE email = $1 OR phone = $1 ORDER BY name",
-        _ => "SELECT id::text FROM guardians WHERE email = $1 OR phone = $1 ORDER BY name",
+        _ => {
+            "SELECT DISTINCT g.id::text, (g.phone = $1 OR g.email = $1) AS own, g.name
+             FROM guardians g JOIN users u ON g.phone IN (u.username, u.second_phone) OR g.email = u.username
+             WHERE u.username = $1 OR u.second_phone = $1 ORDER BY own DESC, g.name"
+        }
     };
-    let rows: Vec<(String,)> = sqlx::query_as(query).bind(&user.username).fetch_all(db).await?;
-    Ok(rows.into_iter().map(|r| r.0).collect())
+    Ok(sqlx::query_scalar(query).bind(&user.username).fetch_all(db).await?)
+}
+
+/// A child has one family account, shared by both parents.
+async fn one_family_each(tx: &mut sqlx::PgConnection, students: &[String]) -> Result<()> {
+    let split: Option<(String,)> = sqlx::query_as(
+        "SELECT student_id::text FROM family_children WHERE student_id::text = ANY($1)
+         GROUP BY student_id HAVING count(*) > 1 LIMIT 1",
+    )
+    .bind(students)
+    .fetch_optional(tx)
+    .await?;
+    if split.is_some() {
+        return reject(StatusCode::CONFLICT, "These guardians have separate parent accounts. A child can have only one family account.");
+    }
+    Ok(())
 }
 
 /// Classes (as `5-Blue`) a teacher is in charge of, teaches a subject in or has lessons with.
@@ -111,7 +165,7 @@ fn date(value: &str) -> Result<NaiveDate> {
         .map_err(|_| Error::Rejected(StatusCode::BAD_REQUEST, "Enter a valid date."))
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub(crate) fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
 }
 

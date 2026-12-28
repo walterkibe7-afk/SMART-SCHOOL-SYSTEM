@@ -1,6 +1,6 @@
 //! One request returns everything the signed-in person may see, and nothing else.
 
-use super::{allow, classes_of, own_records, time_of_day, today};
+use super::{allow, classes_of, own_records, records, time_of_day, today};
 use crate::{auth::User, error::Result, users::ROLES, AppState};
 use axum::{extract::State, Extension, Json};
 use serde_json::{json, Value};
@@ -25,7 +25,8 @@ SELECT coalesce(json_agg(json_build_object(
     'guardianIds', (SELECT coalesce(json_agg(g.guardian_id), '[]') FROM student_guardians g WHERE g.student_id = s.id),
     'transportRouteId', s.transport_route_id, 'boardingStatus', s.boarding_status,
     'healthNote', s.health_note, 'disciplineNote', s.discipline_note,
-    'termFeeKES', s.term_fee, 'feePaidKES', s.fee_paid, 'feeBalanceKES', greatest(s.term_fee - s.fee_paid, 0),
+    'termFeeKES', s.term_fee, 'feePaidKES', s.fee_paid, 'feeBalanceKES', greatest(s.term_fee + s.fee_brought_forward - s.fee_paid, 0),
+    'broughtForwardKES', s.fee_brought_forward,
     'kemis', json_build_object('admissionNumber', s.admission_number, 'upi', s.kemis_upi,
         'status', s.kemis_status, 'dateRegistered', coalesce(s.kemis_date::text, ''), 'note', s.kemis_note)
 ) ORDER BY s.admission_number DESC), '[]')::text FROM students s"#;
@@ -90,6 +91,103 @@ SELECT coalesce(json_agg(json_build_object(
 ) ORDER BY r.date DESC, r.period DESC), '[]')::text
 FROM registers r WHERE r.date > current_date - 60"#;
 
+const PAYMENTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', p.id, 'receiptCode', p.receipt_code, 'accountNumber', p.account_number, 'payerName', p.payer_name,
+    'payerPhone', p.payer_phone, 'amountKES', p.amount, 'paidAt', p.paid_at, 'matchedStudentId', p.student_id,
+    'status', CASE WHEN p.student_id IS NULL THEN 'Unmatched' ELSE 'Matched' END, 'method', p.method
+) ORDER BY p.paid_at DESC), '[]')::text FROM payments p"#;
+
+// $1 holds today's date and the time. "missing" counts the pupils of a paper that has started
+// who have no mark and were not marked absent.
+const EXAMS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', e.id, 'name', e.name, 'kind', e.kind, 'subject', e.subject, 'grade', e.grade, 'stream', e.stream,
+    'date', e.date, 'time', e.time, 'venue', e.venue, 'term', e.term, 'year', e.year, 'missing', e.missing,
+    'published', EXISTS (SELECT 1 FROM result_publications r
+        WHERE (r.year, r.term, r.name, r.grade, r.stream) = (e.year, e.term, e.name, e.grade, e.stream)),
+    'supervisorId', coalesce(e.supervisor_id::text, ''), 'supervisorName', coalesce(t.name, ''),
+    'submittedAt', e.submitted_at, 'submittedBy', e.submitted_by, 'started', e.started,
+    'absentIds', (SELECT coalesce(json_agg(a.student_id), '[]') FROM exam_absences a WHERE a.exam_id = e.id),
+    'status', CASE WHEN NOT e.started THEN 'Scheduled' WHEN e.submitted_at IS NOT NULL THEN 'Submitted'
+        WHEN e.missing > 0 THEN 'Marks Missing' ELSE 'Ready to submit' END
+) ORDER BY e.date DESC, e.time, e.grade, e.stream), '[]')::text
+FROM (SELECT y.*, CASE WHEN NOT y.started THEN 0 ELSE
+        (SELECT count(*) FROM students s WHERE s.grade = y.grade AND s.stream = y.stream AND s.status = 'Active'
+         AND NOT EXISTS (SELECT 1 FROM exam_marks m WHERE m.exam_id = y.id AND m.student_id = s.id)
+         AND NOT EXISTS (SELECT 1 FROM exam_absences a WHERE a.exam_id = y.id AND a.student_id = s.id)) END AS missing
+      FROM (SELECT x.*, (x.date::text, x.time) <= (($1::text[])[1], ($1::text[])[2]) AS started FROM exams x) y) e
+LEFT JOIN teachers t ON t.id = e.supervisor_id"#;
+
+const MARKS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', m.exam_id || ':' || m.student_id, 'examId', m.exam_id, 'studentId', m.student_id, 'score', m.score,
+    'admissionNumber', s.admission_number, 'studentName', s.name, 'grade', s.grade, 'stream', s.stream,
+    'subject', e.subject, 'examName', e.name, 'kind', e.kind, 'date', e.date, 'term', e.term, 'year', e.year
+) ORDER BY e.date DESC, e.subject), '[]')::text
+FROM exam_marks m JOIN exams e ON e.id = m.exam_id JOIN students s ON s.id = m.student_id"#;
+
+const PUBLICATIONS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'year', r.year, 'term', r.term, 'name', r.name, 'grade', r.grade, 'stream', r.stream,
+    'publishedAt', r.published_at, 'publishedBy', r.published_by
+)), '[]')::text FROM result_publications r"#;
+
+const REMARKS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'studentId', r.student_id, 'year', r.year, 'term', r.term, 'body', r.body, 'writtenBy', r.written_by
+)), '[]')::text FROM report_remarks r"#;
+
+// Lessons counted for a report card, by the calendar's term dates. A date in no entered term falls back
+// to January–April, May–August or September–December.
+const TERM_ATTENDANCE: &str = r#"
+SELECT coalesce(json_agg(a), '[]')::text FROM (
+    SELECT e.student_id AS "studentId", extract(year FROM r.date)::int AS year,
+        coalesce((SELECT c.title FROM calendar_entries c WHERE c.kind = 'Term' AND r.date BETWEEN c.starts AND c.ends),
+            'Term ' || ((extract(month FROM r.date)::int - 1) / 4 + 1)) AS term,
+        count(*) FILTER (WHERE e.mark = 'Present') AS present,
+        count(*) FILTER (WHERE e.mark = 'Late') AS late,
+        count(*) FILTER (WHERE e.mark = 'Absent') AS absent
+    FROM register_entries e JOIN registers r ON r.id = e.register_id GROUP BY 1, 2, 3
+) a"#;
+
+const DEPARTMENTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', d.id, 'name', d.name,
+    'subjects', (SELECT coalesce(json_agg(s.subject ORDER BY s.subject), '[]') FROM department_subjects s WHERE s.department_id = d.id)
+) ORDER BY d.name), '[]')::text FROM departments d"#;
+
+const CALENDAR: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', c.id, 'kind', c.kind, 'title', c.title, 'starts', c.starts, 'ends', c.ends
+) ORDER BY c.starts, c.ends, c.title), '[]')::text FROM calendar_entries c"#;
+
+const TRIPS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', t.id, 'date', t.date, 'shift', t.shift, 'busId', t.bus_id, 'routeId', t.route_id,
+    'regNumber', t.reg_number, 'routeName', t.route_name, 'driverName', t.driver_name, 'note', t.note,
+    'startedAt', t.started_at, 'endedAt', t.ended_at,
+    'pupils', (SELECT coalesce(json_agg(json_build_object('studentId', s.id, 'studentName', s.name,
+        'status', p.status, 'boardedAt', p.boarded_at, 'droppedAt', p.dropped_at) ORDER BY s.name), '[]')
+        FROM bus_trip_pupils p JOIN students s ON s.id = p.student_id WHERE p.trip_id = t.id)
+) ORDER BY t.started_at DESC), '[]')::text
+FROM bus_trips t WHERE t.date > ($1::text[])[1]::date - 30"#;
+
+const NOTES: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', n.id, 'studentId', n.student_id, 'studentName', s.name, 'guardianId', n.guardian_id,
+    'guardianName', g.name, 'teacherId', n.teacher_id, 'teacherName', t.name, 'body', n.body,
+    'sentAt', n.sent_at, 'readAt', n.read_at
+) ORDER BY n.sent_at DESC), '[]')::text
+FROM parent_notes n JOIN students s ON s.id = n.student_id JOIN guardians g ON g.id = n.guardian_id
+JOIN teachers t ON t.id = n.teacher_id"#;
+
+const FEES: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', 'fs-' || f.grade, 'grade', f.grade, 'tuitionKES', f.tuition, 'mealsKES', f.meals,
+    'activityKES', f.activity, 'booksLevyKES', f.books
+) ORDER BY f.grade), '[]')::text FROM term_fees f"#;
+
 const AUDIT: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', a.id, 'timestamp', a.created_at, 'actor', a.actor, 'role', a.role,
@@ -117,7 +215,7 @@ fn linked(row: &Value, key: &str, ids: &[String]) -> bool {
 fn trim_student(student: &mut Value, role: &str) {
     let fees = matches!(role, "Admin" | "Registrar" | "Bursar" | "Parent");
     if !fees {
-        for key in ["termFeeKES", "feePaidKES", "feeBalanceKES"] {
+        for key in ["termFeeKES", "feePaidKES", "feeBalanceKES", "broughtForwardKES"] {
             student[key] = json!(0);
         }
     }
@@ -142,7 +240,16 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
 
     let teacher_ids = if role == "Teacher" { own_records(db, "teachers", &user).await? } else { Vec::new() };
     let guardian_ids = if role == "Parent" { own_records(db, "guardians", &user).await? } else { Vec::new() };
-    let classes = classes_of(db, &teacher_ids).await?;
+    let mut classes = classes_of(db, &teacher_ids).await?;
+    // On the day they supervise a paper, a teacher also gets that class's list.
+    let supervised: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT grade || '-' || stream FROM exams WHERE supervisor_id::text = ANY($1) AND date = $2::text::date",
+    )
+    .bind(&teacher_ids)
+    .bind(today(&state).to_string())
+    .fetch_all(db)
+    .await?;
+    classes.extend(supervised);
 
     let mut streams = rows(db, STREAMS, None).await?;
     // The class a teacher is in charge of. Much of what they see stops at it.
@@ -207,7 +314,17 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
             leave.retain(|l| has(&teacher_ids, text(l, "teacherId")));
         }
         _ => {
-            teachers.clear();
+            // The exams office picks supervisors by name, and needs nothing else about a teacher.
+            if role == "Exams officer" {
+                for teacher in &mut teachers {
+                    for key in ["staffNumber", "roleTitle", "phone", "email", "tscNumber", "attendanceToday", "leaveStatus"] {
+                        teacher[key] = json!("");
+                    }
+                    teacher["subjects"] = json!([]);
+                }
+            } else {
+                teachers.clear();
+            }
             timetable.clear();
             // The exams office needs to know who enters which marks, and the registrar who teaches a class.
             if !matches!(role, "Registrar" | "Exams officer") {
@@ -249,13 +366,137 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         _ => registers.clear(),
     }
 
+    let day = [today(&state).to_string()];
+    let mut payments = match role {
+        "Admin" | "Bursar" | "Parent" => rows(db, PAYMENTS, None).await?,
+        _ => Vec::new(),
+    };
+    let mut exams = Vec::new();
+    let mut marks = Vec::new();
+    if matches!(role, "Admin" | "Exams officer" | "Teacher" | "Parent") {
+        let now = [day[0].clone(), time_of_day(&state).format("%H:%M").to_string()];
+        exams = rows(db, EXAMS, Some(&now)).await?;
+        marks = rows(db, MARKS, None).await?;
+    }
+    let (mut publications, mut remarks, mut attendance) = (Vec::new(), Vec::new(), Vec::new());
+    if matches!(role, "Admin" | "Exams officer" | "Teacher" | "Parent") {
+        publications = rows(db, PUBLICATIONS, None).await?;
+        remarks = rows(db, REMARKS, None).await?;
+        attendance = rows(db, TERM_ATTENDANCE, None).await?;
+    }
+    let mut trips = match role {
+        "Admin" | "Transport officer" | "Parent" => rows(db, TRIPS, Some(&day)).await?,
+        _ => Vec::new(),
+    };
+    // Between a parent and the class teacher: not even an Admin reads them here.
+    let mut notes = match role {
+        "Teacher" | "Parent" => rows(db, NOTES, None).await?,
+        _ => Vec::new(),
+    };
+    let mut lists = records::visible(db, role).await?;
+
+    // Whether an exam is sat by one of these classes.
+    let sits = |e: &Value, classes: &[String]| match text(e, "stream") {
+        "" => classes.iter().any(|c| c.starts_with(&format!("{}-", e["grade"]))),
+        _ => has(classes, &class_of(e)),
+    };
+    match role {
+        "Teacher" => {
+            let subject = |row: &Value| text(row, "subject").to_lowercase();
+            exams.retain(|e| sits(e, &classes));
+            marks.retain(|m| {
+                has(&in_charge, &class_of(m))
+                    || subjects.iter().any(|s| {
+                        has(&teacher_ids, text(s, "teacherId")) && class_of(s) == class_of(m) && subject(s) == subject(m)
+                    })
+            });
+            notes.retain(|n| has(&teacher_ids, text(n, "teacherId")));
+            // Report cards are the class teacher's.
+            let own: Vec<String> = students
+                .iter()
+                .filter(|s| has(&in_charge, &class_of(s)))
+                .map(|s| text(s, "id").to_owned())
+                .collect();
+            remarks.retain(|r| has(&own, text(r, "studentId")));
+            attendance.retain(|a| has(&own, text(a, "studentId")));
+        }
+        "Parent" => {
+            let own_classes: Vec<String> = students.iter().map(class_of).collect();
+            exams.retain(|e| sits(e, &own_classes));
+            publications.retain(|p| has(&own_classes, &class_of(p)));
+            // A paper's results are released once it is submitted and its exam published.
+            let released: Vec<String> = exams
+                .iter()
+                .filter(|e| e["published"] == true && !e["submittedAt"].is_null())
+                .map(|e| text(e, "id").to_owned())
+                .collect();
+            for exam in &mut exams {
+                if !has(&released, text(exam, "id")) {
+                    exam["absentIds"] = json!([]);
+                }
+                exam["missing"] = json!(0);
+                if let Some(absent) = exam["absentIds"].as_array_mut() {
+                    absent.retain(|id| id.as_str().is_some_and(|id| has(&student_ids, id)));
+                }
+                // Which member of staff does what is not a parent's business.
+                for key in ["supervisorId", "supervisorName", "submittedBy"] {
+                    exam[key] = json!("");
+                }
+            }
+            marks.retain(|m| has(&student_ids, text(m, "studentId")) && has(&released, text(m, "examId")));
+            // A remark is shown with the results of its term.
+            remarks.retain(|r| {
+                has(&student_ids, text(r, "studentId"))
+                    && students.iter().filter(|s| s["id"] == r["studentId"]).any(|s| {
+                        publications.iter().any(|p| class_of(p) == class_of(s) && p["year"] == r["year"] && p["term"] == r["term"])
+                    })
+            });
+            attendance.retain(|a| has(&student_ids, text(a, "studentId")));
+            notes.retain(|n| has(&guardian_ids, text(n, "guardianId")));
+            payments.retain_mut(|p| {
+                // Someone else may have paid; who is not this parent's business.
+                p["payerName"] = json!("");
+                p["payerPhone"] = json!("");
+                has(&student_ids, text(p, "matchedStudentId"))
+            });
+            trips.retain_mut(|t| {
+                let Some(pupils) = t["pupils"].as_array_mut() else { return false };
+                pupils.retain(|p| has(&student_ids, text(p, "studentId")));
+                let own = !pupils.is_empty();
+                t["note"] = json!("");
+                own
+            });
+            let own_routes: Vec<String> = students.iter().map(|s| text(s, "transportRouteId").to_owned()).collect();
+            if let Some(routes) = lists.get_mut("routes").and_then(Value::as_array_mut) {
+                routes.retain(|r| has(&own_routes, text(r, "id")));
+            }
+            if let Some(buses) = lists.get_mut("buses").and_then(Value::as_array_mut) {
+                buses.retain_mut(|b| {
+                    b["insuranceExpiry"] = json!("");
+                    b["inspectionExpiry"] = json!("");
+                    text(b, "routeId") != "" && has(&own_routes, text(b, "routeId"))
+                });
+            }
+        }
+        _ => {}
+    }
+
+    let fees = if matches!(role, "Admin" | "Registrar" | "Bursar") { rows(db, FEES, None).await? } else { Vec::new() };
+    let (year, term, started): (i32, String, Option<String>) =
+        sqlx::query_as("SELECT year, term, started::text FROM current_term").fetch_one(db).await?;
     let audit = if role == "Admin" { rows(db, AUDIT, None).await? } else { Vec::new() };
 
-    Ok(Json(json!({
+    let mut all = json!({
         "today": today(&state).to_string(),
+        "calendar": rows(db, CALENDAR, None).await?,
+        "departments": if role == "Admin" { rows(db, DEPARTMENTS, None).await? } else { Vec::new() },
         "time": time_of_day(&state).format("%H:%M:%S").to_string(),
         "teacherId": teacher_ids.first(),
         "guardianId": guardian_ids.first(),
+        "year": year,
+        "term": term,
+        "termStarted": started,
+        "feeStructures": fees,
         "students": students,
         "guardians": guardians,
         "teachers": teachers,
@@ -264,6 +505,17 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "classSubjects": subjects,
         "leaveRequests": leave,
         "registerSubmissions": registers,
+        "payments": payments,
+        "examEvents": exams,
+        "examMarks": marks,
+        "reportRemarks": remarks,
+        "termAttendance": attendance,
+        "trips": trips,
+        "parentNotes": notes,
         "auditLogs": audit,
-    })))
+    });
+    if let Some(all) = all.as_object_mut() {
+        all.append(&mut lists);
+    }
+    Ok(Json(all))
 }

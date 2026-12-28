@@ -18,43 +18,27 @@ import {
   inputClass,
 } from '../../components/ui';
 import { RecordForm } from '../../components/ui/RecordForm';
+import { TripsTab } from './TripsTab';
 
 type Tab = 'buses' | 'routes' | 'trips';
 
 export const TransportDomain: React.FC = () => {
-  const { state, addRecord, addTripLog, updateBusExpiry } = useSchool();
+  const { state, addRecord, startTrip, updateBusExpiry } = useSchool();
   const [tripError, setTripError] = useState('');
   const [tab, setTab] = useState<Tab>('buses');
   const [tripOpen, setTripOpen] = useState(false);
   const [busId, setBusId] = useState('');
   const [shift, setShift] = useState<'Morning' | 'Evening'>('Morning');
-  const [carried, setCarried] = useState('');
-  const [note, setNote] = useState('');
 
   const expiringSoon = state.buses.filter(
     (b) => daysUntil(b.insuranceExpiry) <= 30 || daysUntil(b.inspectionExpiry) <= 30,
   ).length;
 
-  const logTrip = () => {
-    const bus = state.buses.find((b) => b.id === busId);
-    const route = state.routes.find((r) => r.id === bus?.routeId);
-    if (!bus) return setTripError('Select a bus.');
-    if (!route) return setTripError('That bus has no route. Add a route and assign the bus to it.');
-    setTripError('');
-    addTripLog({
-      date: getTodayISO(),
-      busId: bus.id,
-      regNumber: bus.regNumber,
-      routeName: route.name,
-      shift,
-      departureTime: shift === 'Morning' ? route.morningDeparture : route.eveningDeparture,
-      arrivalTime: shift === 'Morning' ? '07:32' : '16:50',
-      studentsCarried: Number(carried) || 0,
-      driverName: bus.driverName,
-      note: note.trim() || 'Completed without incident.',
-    });
-    setNote('');
+  const start = async () => {
+    const res = await startTrip(busId, shift);
+    if (!res.ok) return setTripError(res.error ?? '');
     setTripOpen(false);
+    setTab('trips');
   };
 
   return (
@@ -81,7 +65,7 @@ export const TransportDomain: React.FC = () => {
                   name: v.name, stops: v.stops.split(',').map((x) => x.trim()).filter(Boolean),
                   morningDeparture: v.morningDeparture, eveningDeparture: v.eveningDeparture,
                   termFeeKES: Number(v.termFeeKES), assignedBusId: v.assignedBusId,
-                }, 'Transport', v.name)
+                })
               }
             />
             <RecordForm
@@ -103,12 +87,12 @@ export const TransportDomain: React.FC = () => {
                   regNumber: v.regNumber, model: v.model, capacity: Number(v.capacity),
                   driverName: v.driverName, driverPhone: v.driverPhone, conductorName: v.conductorName,
                   insuranceExpiry: v.insuranceExpiry, inspectionExpiry: v.inspectionExpiry,
-                  routeId: v.routeId, status: 'Active',
-                }, 'Transport', v.regNumber)
+                  routeId: v.routeId,
+                })
               }
             />
-            <Button variant="primary" size="sm" onClick={() => setTripOpen(true)}>
-              Log trip
+            <Button variant="primary" size="sm" onClick={() => { setTripError(''); setTripOpen(true); }}>
+              Start trip
             </Button>
           </>
         }
@@ -124,7 +108,7 @@ export const TransportDomain: React.FC = () => {
         tabs={[
           { id: 'buses', label: 'Buses & Drivers', count: state.buses.length },
           { id: 'routes', label: 'Routes', count: state.routes.length },
-          { id: 'trips', label: 'Trip Log', count: state.tripLogs.length },
+          { id: 'trips', label: 'Trips', count: state.trips.filter((t) => !t.endedAt).length },
         ]}
         active={tab}
         onChange={(id) => setTab(id as Tab)}
@@ -227,7 +211,7 @@ export const TransportDomain: React.FC = () => {
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-mono tabular-nums text-slate-600">
                   <span>AM {rt.morningDeparture} EAT</span>
                   <span>PM {rt.eveningDeparture} EAT</span>
-                  <span>Bus {bus?.regNumber}</span>
+                  <span>Bus {bus?.regNumber ?? 'not set'}</span>
                   <span>{studentsOnRoute} pupils</span>
                 </div>
               </div>
@@ -236,65 +220,29 @@ export const TransportDomain: React.FC = () => {
         </div>
       )}
 
-      {tab === 'trips' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
-                  <th className="py-3 px-4 whitespace-nowrap">Date</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Bus</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Route</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Shift</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Times (EAT)</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Pupils</th>
-                  <th className="py-3 px-4">Note</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[13px]">
-                {state.tripLogs.map((tr) => (
-                  <tr key={tr.id}>
-                    <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">{formatDateDDMMYYYY(tr.date)}</td>
-                    <td className="py-3 px-4 font-mono font-medium text-[#132A4A] whitespace-nowrap">{tr.regNumber}</td>
-                    <td className="py-3 px-4 whitespace-nowrap">{tr.routeName}</td>
-                    <td className="py-3 px-4 whitespace-nowrap">{tr.shift}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums whitespace-nowrap">{tr.departureTime} – {tr.arrivalTime}</td>
-                    <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">{tr.studentsCarried}</td>
-                    <td className="py-3 px-4 text-slate-600 min-w-[180px]">{tr.note}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {tab === 'trips' && <TripsTab />}
 
-      <Modal open={tripOpen} onClose={() => setTripOpen(false)} title="Log bus trip">
+      <Modal open={tripOpen} onClose={() => setTripOpen(false)} title="Start a bus trip">
         <div className="space-y-4">
+          <p className="text-sm text-slate-600">Every pupil on the bus's route is listed, ready to be marked on and off.</p>
           <Field label="Bus">
             <select value={busId} onChange={(e) => setBusId(e.target.value)} className={inputClass}>
               <option value="">Select…</option>
-              {state.buses.map((b) => <option key={b.id} value={b.id}>{b.regNumber} — {b.driverName}</option>)}
+              {state.buses.map((b) => (
+                <option key={b.id} value={b.id}>{b.regNumber} — {state.routes.find((r) => r.id === b.routeId)?.name ?? 'no route'}</option>
+              ))}
             </select>
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Shift">
-              <select value={shift} onChange={(e) => setShift(e.target.value as 'Morning' | 'Evening')} className={inputClass}>
-                <option value="Morning">Morning</option>
-                <option value="Evening">Evening</option>
-              </select>
-            </Field>
-            <Field label="Students carried">
-              <input type="number" value={carried} onChange={(e) => setCarried(e.target.value)} className={inputClass} />
-            </Field>
-          </div>
-          <Field label="Trip note">
-            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Traffic, stops, arrival note..." className={inputClass} />
+          <Field label="Trip">
+            <select value={shift} onChange={(e) => setShift(e.target.value as 'Morning' | 'Evening')} className={inputClass}>
+              <option value="Morning">Morning, to school</option>
+              <option value="Evening">Evening, to home</option>
+            </select>
           </Field>
-          {tripError && <p className="text-sm font-medium text-[#B91C1C]">{tripError}</p>}
+          {tripError && <p role="alert" className="text-sm font-medium text-[#B91C1C]">{tripError}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setTripOpen(false)}>Cancel</Button>
-            <Button variant="primary" onClick={logTrip}>Save trip</Button>
+            <Button variant="primary" disabled={!busId} onClick={() => void start()}>Start trip</Button>
           </div>
         </div>
       </Modal>

@@ -9,9 +9,8 @@ export interface PageHeaderProps {
   action?: React.ReactNode;
 }
 
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, domain, action }) => {
-  const { state, isOffline, syncDomain } = useSchool();
-  const lastSync = state.lastSynced[domain];
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, action }) => {
+  const { loadedAt, reload } = useSchool();
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between pb-5 border-b border-slate-200">
@@ -23,16 +22,15 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, domain,
           {subtitle && <span>{subtitle}</span>}
           {subtitle && <span aria-hidden="true" className="text-slate-300">·</span>}
           <span className="font-mono text-[12px] tabular-nums text-slate-500">
-            Last synced {formatTimeEAT(lastSync)}
+            Updated {formatTimeEAT(loadedAt)}
           </span>
           <button
             type="button"
-            onClick={() => syncDomain(domain)}
-            disabled={isOffline}
+            onClick={() => void reload()}
             className="inline-flex items-center gap-1 text-[12px] font-medium text-[#1B3A61] hover:text-[#0C1C33] disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap shrink-0 underline-offset-2 hover:underline"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>{isOffline ? 'Offline' : 'Sync'}</span>
+            <span>Refresh</span>
           </button>
         </div>
       </div>

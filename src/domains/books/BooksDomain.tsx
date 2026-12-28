@@ -43,12 +43,11 @@ export const BooksDomain: React.FC = () => {
                 { name: 'totalCopies', label: 'Copies', type: 'number' },
               ]}
               onSave={(v) => {
-                // Returns are matched by title, so titles must be unique
                 if (state.textbooks.some((b) => b.title === v.title)) return 'That title is already listed.';
-                addRecord('textbooks', {
+                return addRecord('textbooks', {
                   title: v.title, subject: v.subject, grade: Number(v.grade) as 1, publisher: v.publisher,
-                  totalCopies: Number(v.totalCopies), issuedCopies: 0,
-                }, 'Books', v.title);
+                  totalCopies: Number(v.totalCopies),
+                });
               }}
             />
             <Button variant="primary" size="sm" onClick={() => setOpen(true)}>Issue textbook</Button>

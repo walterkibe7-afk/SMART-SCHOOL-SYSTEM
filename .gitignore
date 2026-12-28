@@ -7,5 +7,6 @@ coverage/
 logs/
 .env*
 test-accounts.csv
+test-parent-accounts.csv
 !.env.example
 backups/

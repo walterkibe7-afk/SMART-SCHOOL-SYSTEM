@@ -246,7 +246,7 @@ async fn only_the_right_roles_change_records() {
         for (method, uri, body) in [
             ("POST", "/api/students".to_owned(), admit.clone()),
             ("PATCH", format!("/api/students/{pupil}"), json!({ "status": "Withdrawn" })),
-            ("POST", format!("/api/students/{pupil}/payments"), pay.clone()),
+            ("POST", "/api/payments".to_owned(), pay.clone()),
             ("POST", "/api/guardians".to_owned(), json!({})),
             ("POST", "/api/teachers".to_owned(), json!({})),
             ("POST", "/api/timetable".to_owned(), json!({})),
@@ -391,4 +391,668 @@ async fn a_teacher_marks_a_register_only_during_the_lesson() {
         assert_eq!(send(&ended, "PUT", &uri, &s.teacher, edit.clone()).await.0, 403);
         assert_eq!(send(&ended, "PUT", &uri, &s.admin, edit).await.0, 204);
     }
+}
+
+/// A phone number nobody else has, as it is stored.
+fn phone() -> String {
+    format!("+254{:09}", unique() % 1_000_000_000)
+}
+
+async fn admission(s: &School, pupil: &str) -> String {
+    sqlx::query_as::<_, (String,)>("SELECT admission_number FROM students WHERE id::text = $1")
+        .bind(pupil).fetch_one(&s.db).await.unwrap().0
+}
+
+/// A signed-in parent of one child.
+async fn parent_of(s: &School, child: &str) -> String {
+    let phone = phone();
+    let body = json!({ "name": "A Parent", "relationship": "Mother", "phone": phone, "studentIds": [child] });
+    assert_eq!(send(&s.app, "POST", "/api/guardians", &s.admin, body).await.0, 201);
+    sign_in(&s.app, &s.db, &phone, "Parent").await
+}
+
+#[tokio::test]
+async fn a_parent_signs_up_and_sees_only_the_children_an_admin_confirms() {
+    let s = school(MONDAY).await;
+    let (mine, not_mine, unnamed) = (s.pupil().await, s.pupil().await, s.pupil().await);
+    let phone = phone();
+    let mut body = json!({ "role": "Parent", "username": phone, "name": "Jane", "password": PASSWORD,
+        "relationship": "Mother", "admissionNumbers": [admission(&s, &mine).await.to_lowercase(), admission(&s, &not_mine).await, "MR-NOBODY"] });
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", body.clone()).await.0, 202);
+    // The answer is the same for a number that does not exist.
+    let login = json!({ "username": phone, "password": PASSWORD });
+    assert_eq!(send(&s.app, "POST", "/api/auth/login", "", login.clone()).await.0, 403);
+
+    let users = send(&s.app, "GET", "/api/users", &s.admin, Value::Null).await.1;
+    let row = find(&users["users"], "username", &phone).unwrap().clone();
+    assert_eq!(row["role"], "Parent");
+    let children = row["parentRequest"]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 3);
+    assert!(children.iter().any(|c| c["admissionNumber"] == "MR-NOBODY" && c["id"].is_null()));
+
+    let uri = format!("/api/users/{}", row["id"].as_str().unwrap());
+    // Nobody confirmed, or only a child the parent never named: still waiting.
+    for ids in [json!([]), json!([unnamed])] {
+        let body = json!({ "approve": true, "studentIds": ids });
+        assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, body).await.0, 400);
+    }
+    assert_eq!(send(&s.app, "POST", "/api/auth/login", "", login.clone()).await.0, 403);
+    let approve = json!({ "approve": true, "studentIds": [mine, unnamed] });
+    assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, approve).await.0, 200);
+
+    let parent = send(&s.app, "POST", "/api/auth/login", "", login).await.2;
+    let seen = s.get(&parent).await;
+    assert_eq!(seen["students"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["students"][0]["id"], mine.as_str());
+
+    body["admissionNumbers"] = json!([]);
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", body.clone()).await.0, 400);
+    body["admissionNumbers"] = json!(["MR-1"]);
+    body["username"] = json!("jane@test.local");
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", body).await.0, 400);
+}
+
+#[tokio::test]
+async fn both_parents_share_one_account_and_a_child_never_has_two() {
+    let _turn = CLASS_TEACHER.lock().await;
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let (mother, father) = (phone(), phone());
+    let request = |username: &str, second: Value, child: String| {
+        json!({ "role": "Parent", "username": username, "name": "Jane", "password": PASSWORD,
+            "relationship": "Mother", "admissionNumbers": [child], "secondParent": second })
+    };
+    let dad = |phone: &str| json!({ "name": "John", "phone": phone, "relationship": "Father" });
+    let number = admission(&s, &child).await;
+    let same = request(&mother, dad(&mother), number.clone());
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", same).await.0, 400);
+    let body = request(&mother, dad(&father), number.clone());
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", body).await.0, 202);
+
+    let account = |users: Value, username: &str| find(&users["users"], "username", username).cloned();
+    let row = account(send(&s.app, "GET", "/api/users", &s.admin, Value::Null).await.1, &mother).unwrap();
+    assert_eq!(row["secondParent"]["phone"], father.as_str());
+    let family = format!("/api/users/{}", row["id"].as_str().unwrap());
+    let approve = json!({ "approve": true, "studentIds": [child] });
+    assert_eq!(send(&s.app, "PATCH", &family, &s.admin, approve.clone()).await.0, 200);
+
+    // Either number, same password, same child.
+    let login = |username: &str| json!({ "username": username, "password": PASSWORD });
+    let (_, _, mum) = send(&s.app, "POST", "/api/auth/login", "", login(&mother)).await;
+    let (status, me, dads) = send(&s.app, "POST", "/api/auth/login", "", login(&father)).await;
+    assert_eq!((status, me["name"].as_str()), (200, Some("John")));
+    for cookie in [&mum, &dads] {
+        let seen = s.get(cookie).await;
+        assert_eq!(seen["students"].as_array().unwrap().len(), 1);
+        assert_eq!(seen["students"][0]["id"], child.as_str());
+    }
+
+    // A note says which parent wrote it, and both see it.
+    let lead = json!({ "teacherId": s.teacher_id });
+    assert_eq!(send(&s.app, "PUT", "/api/streams/g5-blue/class-teacher", &s.admin, lead).await.0, 204);
+    let note = json!({ "studentId": child, "body": "From dad" });
+    let (status, sent, _) = send(&s.app, "POST", "/api/parent-notes", &dads, note).await;
+    assert_eq!(status, 201);
+    let notes = s.get(&mum).await["parentNotes"].clone();
+    assert_eq!(find(&notes, "id", sent["id"].as_str().unwrap()).unwrap()["guardianName"], "John");
+
+    // The father's number cannot start another account.
+    let again = request(&father, Value::Null, number.clone());
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", again).await.0, 202);
+    assert!(account(send(&s.app, "GET", "/api/users", &s.admin, Value::Null).await.1, &father).is_none());
+
+    // Nor can another number get its own account for this child.
+    let aunt = phone();
+    assert_eq!(send(&s.app, "POST", "/api/auth/signup", "", request(&aunt, Value::Null, number)).await.0, 202);
+    let row = account(send(&s.app, "GET", "/api/users", &s.admin, Value::Null).await.1, &aunt).unwrap();
+    assert_eq!(row["parentRequest"]["children"][0]["hasFamilyAccount"], true);
+    let uri = format!("/api/users/{}", row["id"].as_str().unwrap());
+    assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, approve).await.0, 409);
+    assert_eq!(send(&s.app, "POST", "/api/auth/login", "", login(&aunt)).await.0, 403);
+    let stranger = parent_of(&s, &other).await;
+    let mine = s.get(&stranger).await["guardians"][0]["id"].clone();
+    let link = json!({ "guardianIds": [mine] });
+    let ids = s.get(&s.admin).await;
+    let mut all = find(&ids["students"], "id", &child).unwrap()["guardianIds"].as_array().unwrap().clone();
+    all.push(mine);
+    let uri = format!("/api/students/{child}");
+    assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, json!({ "guardianIds": all })).await.0, 409);
+    assert_eq!(send(&s.app, "PATCH", &uri, &stranger, link).await.0, 403);
+
+    // Taking the father off ends his session at once and leaves the mother's alone.
+    assert_eq!(send(&s.app, "PATCH", &family, &s.admin, json!({ "secondParent": null })).await.0, 200);
+    assert_eq!(send(&s.app, "GET", "/api/school", &dads, Value::Null).await.0, 401);
+    assert_eq!(send(&s.app, "POST", "/api/auth/login", "", login(&father)).await.0, 401);
+    assert_eq!(s.get(&mum).await["students"].as_array().unwrap().len(), 1);
+    // And back on, by an Admin.
+    assert_eq!(send(&s.app, "PATCH", &family, &s.admin, json!({ "secondParent": dad(&father) })).await.0, 200);
+    let dads = send(&s.app, "POST", "/api/auth/login", "", login(&father)).await.2;
+    assert_eq!(s.get(&dads).await["students"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_parents_note_reaches_only_the_class_teacher() {
+    let _turn = CLASS_TEACHER.lock().await;
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let (parent, stranger) = (parent_of(&s, &child).await, parent_of(&s, &other).await);
+    let note = json!({ "studentId": child, "body": "She has a clinic visit." });
+    let lead = |id: &str| json!({ "teacherId": id });
+    let uri = "/api/streams/g5-blue/class-teacher";
+    assert_eq!(send(&s.app, "PUT", uri, &s.admin, lead("")).await.0, 204);
+    assert_eq!(send(&s.app, "POST", "/api/parent-notes", &parent, note.clone()).await.0, 409);
+    assert_eq!(send(&s.app, "PUT", uri, &s.admin, lead(&s.teacher_id)).await.0, 204);
+
+    assert_eq!(send(&s.app, "POST", "/api/parent-notes", &stranger, note.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", "/api/parent-notes", &s.teacher, note.clone()).await.0, 403);
+    let (status, sent, _) = send(&s.app, "POST", "/api/parent-notes", &parent, note).await;
+    assert_eq!(status, 201);
+    let id = sent["id"].as_str().unwrap();
+
+    let elsewhere = school(MONDAY).await;
+    for cookie in [&s.admin, &stranger, &elsewhere.teacher] {
+        assert!(!s.get(cookie).await.to_string().contains("clinic visit"));
+    }
+    assert!(find(&s.get(&s.teacher).await["parentNotes"], "id", id).unwrap()["readAt"].is_null());
+    let read = format!("/api/parent-notes/{id}/read");
+    assert_eq!(send(&s.app, "POST", &read, &elsewhere.teacher, Value::Null).await.0, 404);
+    assert_eq!(send(&s.app, "POST", &read, &s.teacher, Value::Null).await.0, 204);
+    assert!(!find(&s.get(&parent).await["parentNotes"], "id", id).unwrap()["readAt"].is_null());
+    assert_eq!(send(&s.app, "PUT", uri, &s.admin, lead("")).await.0, 204);
+}
+
+#[tokio::test]
+async fn a_parent_follows_only_their_own_child_on_the_bus() {
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let parent = parent_of(&s, &child).await;
+    let crew = sign_in(&s.app, &s.db, &format!("bus{}@test.local", unique()), "Transport officer").await;
+    let route = json!({ "name": "Ridge", "stops": ["Gate"], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 100 });
+    let route = send(&s.app, "POST", "/api/records/routes", &crew, route).await.1["id"].as_str().unwrap().to_owned();
+    let bus = json!({ "regNumber": "KDA 1A", "model": "Isuzu", "capacity": 30, "driverName": "D", "driverPhone": "07",
+        "insuranceExpiry": "2027-01-01", "inspectionExpiry": "2027-01-01", "routeId": route });
+    let (status, bus, _) = send(&s.app, "POST", "/api/records/buses", &crew, bus).await;
+    assert_eq!(status, 201);
+    let bus = bus["id"].as_str().unwrap();
+    assert_eq!(find(&s.get(&crew).await["routes"], "id", &route).unwrap()["assignedBusId"], bus);
+
+    let evening = json!({ "busId": bus, "shift": "Evening" });
+    assert_eq!(send(&s.app, "POST", "/api/trips", &crew, evening.clone()).await.0, 400);
+    for pupil in [&child, &other] {
+        let body = json!({ "transportRouteId": route });
+        assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{pupil}"), &s.admin, body).await.0, 204);
+    }
+    assert_eq!(send(&s.app, "POST", "/api/trips", &parent, evening.clone()).await.0, 403);
+    let (status, trip, _) = send(&s.app, "POST", "/api/trips", &crew, evening.clone()).await;
+    assert_eq!(status, 201);
+    assert_eq!(send(&s.app, "POST", "/api/trips", &crew, evening).await.0, 409);
+    let trip = format!("/api/trips/{}", trip["id"].as_str().unwrap());
+
+    let mark = |status: &str| json!({ "status": status });
+    let own = format!("{trip}/pupils/{child}");
+    assert_eq!(send(&s.app, "PUT", &own, &parent, mark("On bus")).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &own, &crew, mark("Dropped off")).await.0, 409);
+    assert_eq!(send(&s.app, "PUT", &own, &crew, mark("On bus")).await.0, 204);
+    let seen = s.get(&parent).await;
+    assert_eq!(seen["trips"][0]["pupils"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["trips"][0]["pupils"][0]["status"], "On bus");
+    assert_eq!(seen["buses"][0]["insuranceExpiry"], "");
+    assert!(!seen.to_string().contains(&other));
+
+    // A child cannot be left on the bus.
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/end"), &crew, json!({})).await.0, 409);
+    assert_eq!(send(&s.app, "PUT", &own, &crew, mark("Dropped off")).await.0, 204);
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/end"), &crew, json!({})).await.0, 204);
+    assert_eq!(send(&s.app, "PUT", &own, &crew, mark("On bus")).await.0, 409);
+    let pupil = s.get(&parent).await["trips"][0]["pupils"][0].clone();
+    assert!(!pupil["boardedAt"].is_null() && !pupil["droppedAt"].is_null());
+}
+
+#[tokio::test]
+async fn marks_come_from_the_subject_teacher_and_reach_the_childs_parent() {
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let (parent, stranger) = (parent_of(&s, &child).await, parent_of(&s, &other).await);
+    let cat = json!({ "name": "CAT 1", "kind": "CAT", "subject": s.subject, "grade": 5, "stream": "Blue",
+        "date": MONDAY, "time": "00:00" });
+    let elsewhere = school(MONDAY).await;
+    assert_eq!(send(&s.app, "POST", "/api/exams", &elsewhere.teacher, cat.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", "/api/exams", &parent, cat.clone()).await.0, 403);
+    let (status, exam, _) = send(&s.app, "POST", "/api/exams", &s.teacher, cat.clone()).await;
+    assert_eq!(status, 201);
+    let marks = format!("/api/exams/{}/marks", exam["id"].as_str().unwrap());
+    let score = |n: Value| json!({ "studentId": child, "score": n });
+    assert_eq!(send(&s.app, "PUT", &marks, &elsewhere.teacher, score(json!(90))).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(json!(101))).await.0, 400);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(json!(72.5))).await.0, 204);
+    // Parents see nothing until the results are published.
+    assert_eq!(s.get(&parent).await["examMarks"], json!([]));
+    assert_eq!(s.get(&stranger).await["examMarks"], json!([]));
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(Value::Null)).await.0, 204);
+    assert_eq!(s.get(&parent).await["examMarks"], json!([]));
+
+    let mut later = cat;
+    later["date"] = json!(TUESDAY);
+    let exam = send(&s.app, "POST", "/api/exams", &s.teacher, later).await.1;
+    let marks = format!("/api/exams/{}/marks", exam["id"].as_str().unwrap());
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(json!(50))).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_paper_is_supervised_marked_and_submitted() {
+    let s = school(MONDAY).await;
+    let child = s.pupil().await;
+    let n = unique();
+    // A second teacher, who supervises the paper but does not teach it.
+    let email = format!("invigilator{n}@test.local");
+    let body = json!({ "name": "Invigilator", "roleTitle": "Teacher", "staffNumber": format!("I{n}"), "email": email });
+    let invigilator_id = send(&s.app, "POST", "/api/teachers", &s.admin, body).await.1["id"].as_str().unwrap().to_owned();
+    let invigilator = sign_in(&s.app, &s.db, &email, "Teacher").await;
+    let officer = sign_in(&s.app, &s.db, &format!("officer{n}@test.local"), "Exams officer").await;
+
+    let exam = json!({ "name": format!("End of term {n}"), "kind": "Exam", "subject": s.subject, "grade": 5,
+        "stream": "Blue", "date": "2026-12-21", "time": "00:00" });
+    let id = send(&s.app, "POST", "/api/exams", &officer, exam.clone()).await.1["id"].as_str().unwrap().to_owned();
+    // A class cannot sit two papers at once, whether one stream is chosen or the whole grade.
+    assert_eq!(send(&s.app, "POST", "/api/exams", &officer, exam.clone()).await.0, 409);
+    let mut whole = exam;
+    whole["stream"] = json!("");
+    assert_eq!(send(&s.app, "POST", "/api/exams", &officer, whole).await.0, 409);
+    let paper = format!("/api/exams/{id}");
+    let supervise = json!({ "teacherId": invigilator_id });
+    assert_eq!(send(&s.app, "PUT", &format!("{paper}/supervisor"), &s.teacher, supervise.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &format!("{paper}/supervisor"), &officer, supervise).await.0, 204);
+
+    let absence = format!("{paper}/absences/{child}");
+    let away = json!({ "absent": true });
+    assert_eq!(send(&s.app, "PUT", &absence, &s.teacher, away.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &absence, &invigilator, away).await.0, 204);
+    let score = json!({ "studentId": child, "score": 60 });
+    let marks = format!("{paper}/marks");
+    assert_eq!(send(&s.app, "PUT", &marks, &invigilator, score.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score.clone()).await.0, 409);
+    assert_eq!(send(&s.app, "PUT", &absence, &invigilator, json!({ "absent": false })).await.0, 204);
+
+    // Nothing is submitted while a pupil of the class has neither a mark nor an absence.
+    let submit = format!("{paper}/submit");
+    assert_eq!(send(&s.app, "POST", &submit, &s.teacher, json!({})).await.0, 409);
+    let class: Vec<String> =
+        sqlx::query_scalar("SELECT id::text FROM students WHERE grade = 5 AND stream = 'Blue' AND status = 'Active'")
+            .fetch_all(&s.db)
+            .await
+            .unwrap();
+    for pupil in &class {
+        // Other tests may admit pupils meanwhile; the officer settles whoever is left below.
+        let body = json!({ "studentId": pupil, "score": 60 });
+        assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, body).await.0, 204);
+    }
+    sqlx::query(
+        "INSERT INTO exam_absences (exam_id, student_id, recorded_by) SELECT $1::text::uuid, s.id, 'test' FROM students s
+         WHERE s.grade = 5 AND s.stream = 'Blue' AND NOT EXISTS (SELECT 1 FROM exam_marks m
+             WHERE m.exam_id::text = $1 AND m.student_id = s.id)",
+    )
+    .bind(&id)
+    .execute(&s.db)
+    .await
+    .unwrap();
+    let (status, body, _) = send(&s.app, "POST", &submit, &s.teacher, json!({})).await;
+    // A pupil admitted by another test in this instant would leave it incomplete.
+    if status == 204 {
+        assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score.clone()).await.0, 409);
+        let reopen = format!("{paper}/reopen");
+        assert_eq!(send(&s.app, "POST", &reopen, &s.teacher, json!({})).await.0, 403);
+        assert_eq!(send(&s.app, "POST", &reopen, &officer, json!({})).await.0, 204);
+        assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score).await.0, 204);
+    } else {
+        assert_eq!(status, 409, "{body}");
+    }
+}
+
+/// Who is picked depends on every teacher, so this has a database of its own.
+#[tokio::test]
+async fn supervisors_come_from_the_department_and_never_from_leave() {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (_, shared) = router(MONDAY).await;
+    let name = format!("depts{}", unique());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&shared).await.unwrap();
+    let db = PgPool::connect(&format!("{}/{name}", url.rsplit_once('/').unwrap().0)).await.unwrap();
+    sqlx::migrate!().run(&db).await.unwrap();
+    let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
+    let app = app(AppState {
+        database: ping.clone(),
+        cache: ping,
+        logger: Arc::new(Logger::new(std::env::temp_dir().join("school-api-school-tests")).unwrap()),
+        db: db.clone(),
+        redis: redis::Client::open(std::env::var("TEST_REDIS_URL").unwrap()).unwrap(),
+        secure_cookie: false,
+        school_date: Some(NaiveDate::parse_from_str(MONDAY, "%Y-%m-%d").unwrap()),
+        school_time: Some(NaiveTime::parse_from_str("09:00", "%H:%M").unwrap()),
+    });
+    let admin = sign_in(&app, &db, &format!("admin{}@test.local", unique()), "Admin").await;
+    // The migrations may seed teachers; only the ones made here should be picked from.
+    sqlx::query("DELETE FROM teachers").execute(&db).await.unwrap();
+
+    // Amina has no department, Brian and Carol are in Languages; Brian teaches the class being examined.
+    let mut ids = Vec::new();
+    for (who, stream, subject) in [("Amina", "g4-blue", "Mathematics"), ("Brian", "g4-blue", "English"), ("Carol", "g4-yellow", "Kiswahili")] {
+        let body = json!({ "name": who, "roleTitle": "Teacher", "staffNumber": who, "email": format!("{who}@test.local") });
+        let (status, teacher, _) = send(&app, "POST", "/api/teachers", &admin, body).await;
+        assert_eq!(status, 201, "{teacher}");
+        let id = teacher["id"].as_str().unwrap().to_owned();
+        let body = json!({ "subject": subject, "teacherId": id });
+        assert_eq!(send(&app, "PUT", &format!("/api/streams/{stream}/subjects"), &admin, body).await.0, 204);
+        ids.push(id);
+    }
+    let languages = json!({ "name": "Languages", "subjects": ["English", "Kiswahili"] });
+    assert_eq!(send(&app, "POST", "/api/departments", &admin, languages.clone()).await.0, 201);
+    assert_eq!(send(&app, "POST", "/api/departments", &admin, languages).await.0, 409);
+    let other = json!({ "name": "Other", "subjects": ["english"] });
+    assert_eq!(send(&app, "POST", "/api/departments", &admin, other).await.0, 409);
+
+    let add = |date: &str| {
+        let body = json!({ "name": format!("CAT {date}"), "kind": "CAT", "grades": [4],
+            "papers": [{ "date": date, "time": "10:00", "subject": "English" }] });
+        send(&app, "POST", "/api/exam-timetable", &admin, body)
+    };
+    let supervisor = |date: &str| {
+        let db = db.clone();
+        let date = date.to_owned();
+        async move {
+            let (name,): (String,) = sqlx::query_as(
+                "SELECT t.name FROM exams e JOIN teachers t ON t.id = e.supervisor_id
+                 WHERE e.stream = 'Blue' AND e.date = $1::text::date",
+            )
+            .bind(date)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            name
+        }
+    };
+    // Carol is in the department. Brian is too, but teaches this class its English.
+    assert_eq!(add(TUESDAY).await.0, 201);
+    assert_eq!(supervisor(TUESDAY).await, "Carol");
+
+    // Approving leave hands her paper to someone else, and she is not picked for those days.
+    let leave = json!({ "teacherId": ids[2], "type": "Sick", "startDate": TUESDAY, "endDate": "2026-12-30", "reason": "Flu" });
+    let request = send(&app, "POST", "/api/leave", &admin, leave).await.1["id"].as_str().unwrap().to_owned();
+    let approve = json!({ "status": "Approved" });
+    assert_eq!(send(&app, "PATCH", &format!("/api/leave/{request}"), &admin, approve).await.0, 204);
+    assert_ne!(supervisor(TUESDAY).await, "Carol");
+    assert_eq!(add("2026-12-30").await.0, 201);
+    assert_ne!(supervisor("2026-12-30").await, "Carol");
+    let (paper,): (String,) = sqlx::query_as("SELECT id::text FROM exams WHERE stream = 'Blue' AND date = '2026-12-30'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let choose = json!({ "teacherId": ids[2] });
+    assert_eq!(send(&app, "PUT", &format!("/api/exams/{paper}/supervisor"), &admin, choose).await.0, 409);
+}
+
+/// Holidays and terms would stop other tests' exams, so this has a database of its own.
+#[tokio::test]
+async fn exams_keep_to_the_school_calendar() {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (_, shared) = router(MONDAY).await;
+    let name = format!("calendar{}", unique());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&shared).await.unwrap();
+    let db = PgPool::connect(&format!("{}/{name}", url.rsplit_once('/').unwrap().0)).await.unwrap();
+    sqlx::migrate!().run(&db).await.unwrap();
+    let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
+    let app = app(AppState {
+        database: ping.clone(),
+        cache: ping,
+        logger: Arc::new(Logger::new(std::env::temp_dir().join("school-api-school-tests")).unwrap()),
+        db: db.clone(),
+        redis: redis::Client::open(std::env::var("TEST_REDIS_URL").unwrap()).unwrap(),
+        secure_cookie: false,
+        school_date: Some(NaiveDate::parse_from_str(MONDAY, "%Y-%m-%d").unwrap()),
+        school_time: Some(NaiveTime::parse_from_str("09:00", "%H:%M").unwrap()),
+    });
+    let admin = sign_in(&app, &db, &format!("admin{}@test.local", unique()), "Admin").await;
+    let officer = sign_in(&app, &db, &format!("officer{}@test.local", unique()), "Exams officer").await;
+    let entry = |kind: &str, title: &str, starts: &str, ends: &str| json!({ "kind": kind, "title": title, "starts": starts, "ends": ends });
+    let add = |cookie: &str, body: Value| {
+        let (app, cookie) = (app.clone(), cookie.to_owned());
+        async move { send(&app, "POST", "/api/calendar", &cookie, body).await }
+    };
+    let term = entry("Term", "Term 3", "2026-09-01", "2026-12-30");
+    assert_eq!(add(&officer, term.clone()).await.0, 403);
+    assert_eq!(add(&admin, term.clone()).await.0, 201);
+    assert_eq!(add(&admin, term).await.0, 409);
+    let (status, holiday, _) = add(&admin, entry("Holiday", "Mid-term break", TUESDAY, "")).await;
+    assert_eq!(status, 201);
+
+    let exam = |date: &str| json!({ "name": "CAT", "kind": "CAT", "subject": "English", "grade": 4, "stream": "Blue",
+        "date": date, "time": "08:00" });
+    assert_eq!(send(&app, "POST", "/api/exams", &officer, exam(TUESDAY)).await.0, 400);
+    assert_eq!(send(&app, "POST", "/api/exams", &officer, exam("2026-12-31")).await.0, 400);
+    let timetable = json!({ "name": "End of term", "kind": "Exam", "grades": [4],
+        "papers": [{ "date": TUESDAY, "time": "10:00", "subject": "English" }] });
+    assert_eq!(send(&app, "POST", "/api/exam-timetable", &officer, timetable).await.0, 400);
+    // A year without term dates is not restricted.
+    assert_eq!(send(&app, "POST", "/api/exams", &officer, exam("2027-03-01")).await.0, 201);
+
+    let path = format!("/api/calendar/{}", holiday["id"].as_str().unwrap());
+    assert_eq!(send(&app, "DELETE", &path, &officer, json!({})).await.0, 403);
+    assert_eq!(send(&app, "DELETE", &path, &admin, json!({})).await.0, 204);
+    assert_eq!(send(&app, "POST", "/api/exams", &officer, exam(TUESDAY)).await.0, 201);
+}
+
+/// A database of its own, so that pupils and timetables of other tests do not get in the way.
+#[tokio::test]
+async fn an_exam_timetable_covers_every_class_or_adds_nothing() {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (_, shared) = router(MONDAY).await;
+    let name = format!("exams{}", unique());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&shared).await.unwrap();
+    let db = PgPool::connect(&format!("{}/{name}", url.rsplit_once('/').unwrap().0)).await.unwrap();
+    sqlx::migrate!().run(&db).await.unwrap();
+    let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
+    let state = AppState {
+        database: ping.clone(),
+        cache: ping,
+        logger: Arc::new(Logger::new(std::env::temp_dir().join("school-api-school-tests")).unwrap()),
+        db: db.clone(),
+        redis: redis::Client::open(std::env::var("TEST_REDIS_URL").unwrap()).unwrap(),
+        secure_cookie: false,
+        school_date: Some(NaiveDate::parse_from_str(MONDAY, "%Y-%m-%d").unwrap()),
+        school_time: Some(NaiveTime::parse_from_str("09:00", "%H:%M").unwrap()),
+    };
+    let app = app(state);
+    let admin = sign_in(&app, &db, &format!("admin{}@test.local", unique()), "Admin").await;
+    let body = |papers: Value| json!({ "name": "End of term", "kind": "Exam", "grades": [4, 5], "papers": papers });
+    let paper = |date: &str, time: &str, subject: &str| json!({ "date": date, "time": time, "subject": subject });
+    let add = |papers: Value| send(&app, "POST", "/api/exam-timetable", &admin, body(papers));
+
+    let clash = json!([paper(TUESDAY, "08:00", "English"), paper(TUESDAY, "08:00", "Kiswahili")]);
+    assert_eq!(add(clash).await.0, 409);
+    assert_eq!(add(json!([paper("2026-12-21", "08:00", "English")])).await.0, 400);
+    let (count,): (i64,) = sqlx::query_as("SELECT count(*) FROM exams").fetch_one(&db).await.unwrap();
+    assert_eq!(count, 0);
+
+    let good = json!([paper(TUESDAY, "08:00", "English"), paper(TUESDAY, "10:30", "Kiswahili")]);
+    let (status, added, _) = add(good.clone()).await;
+    assert_eq!((status, &added["added"]), (201, &json!(8)));
+    assert_eq!(add(good).await.0, 409);
+
+    // Results reach a parent only once submitted and published, with the class teacher's remark.
+    let pupil = json!({ "name": "Pupil", "gender": "F", "grade": 4, "passedInterview": true });
+    let child = send(&app, "POST", "/api/students", &admin, pupil).await.1["id"].as_str().unwrap().to_owned();
+    let (stream,): (String,) =
+        sqlx::query_as("SELECT stream FROM students WHERE id::text = $1").bind(&child).fetch_one(&db).await.unwrap();
+    let number = phone();
+    let guardian = json!({ "name": "A Parent", "relationship": "Mother", "phone": number, "studentIds": [child] });
+    assert_eq!(send(&app, "POST", "/api/guardians", &admin, guardian).await.0, 201);
+    let parent = sign_in(&app, &db, &number, "Parent").await;
+
+    let paper = json!({ "name": "Mid term", "kind": "Exam", "subject": "English", "grade": 4, "stream": stream,
+        "date": MONDAY, "time": "08:00" });
+    let id = send(&app, "POST", "/api/exams", &admin, paper).await.1["id"].as_str().unwrap().to_owned();
+    let get = || send(&app, "GET", "/api/school", &parent, Value::Null);
+    let (year, term): (i32, String) = sqlx::query_as("SELECT year, term FROM current_term").fetch_one(&db).await.unwrap();
+    let sitting = json!({ "name": "Mid term", "year": year, "term": term, "grade": 4, "stream": stream });
+    let publish = || send(&app, "POST", "/api/results/publish", &admin, sitting.clone());
+
+    let mark = json!({ "studentId": child, "score": 81 });
+    assert_eq!(send(&app, "PUT", &format!("/api/exams/{id}/marks"), &admin, mark).await.0, 204);
+    assert_eq!(publish().await.0, 409);
+    assert_eq!(send(&app, "POST", &format!("/api/exams/{id}/submit"), &admin, json!({})).await.0, 204);
+    // Submitted, but an exam also needs a remark, and nothing shows before publishing.
+    assert_eq!(publish().await.0, 409);
+    assert_eq!(get().await.1["examMarks"], json!([]));
+    let remark = json!({ "year": year, "term": term, "body": "Good work." });
+    let remarks = format!("/api/results/remarks/{child}");
+    assert_eq!(send(&app, "PUT", &remarks, &parent, remark.clone()).await.0, 403);
+    assert_eq!(send(&app, "PUT", &remarks, &admin, remark.clone()).await.0, 204);
+    assert_eq!(publish().await.0, 204);
+    let seen = get().await.1;
+    assert_eq!(seen["examMarks"][0]["score"], json!(81.0));
+    assert_eq!(seen["reportRemarks"][0]["body"], json!("Good work."));
+    assert_eq!(send(&app, "PUT", &remarks, &admin, remark).await.0, 409);
+
+    // Reopening a paper takes the results back.
+    assert_eq!(send(&app, "POST", &format!("/api/exams/{id}/reopen"), &admin, json!({})).await.0, 204);
+    let seen = get().await.1;
+    assert_eq!((&seen["examMarks"], &seen["reportRemarks"]), (&json!([]), &json!([])));
+}
+
+/// Starting a term changes every pupil, so this test has a database of its own.
+#[tokio::test]
+async fn fees_and_the_term_are_changed_by_an_admin_and_debts_carry_over() {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let (_, shared) = router(MONDAY).await;
+    let name = format!("term_{}", unique());
+    sqlx::query(&format!("CREATE DATABASE {name}")).execute(&shared).await.unwrap();
+    let db = PgPool::connect(&format!("{}/{name}", url.rsplit_once('/').unwrap().0)).await.unwrap();
+    sqlx::migrate!().run(&db).await.unwrap();
+    let state = AppState {
+        database: Arc::new(|| -> Check { Box::pin(async { Ok(()) }) }),
+        cache: Arc::new(|| -> Check { Box::pin(async { Ok(()) }) }),
+        logger: Arc::new(Logger::new(std::env::temp_dir().join("school-api-term-test")).unwrap()),
+        db: db.clone(),
+        redis: redis::Client::open(std::env::var("TEST_REDIS_URL").unwrap()).unwrap(),
+        secure_cookie: false,
+        school_date: Some(NaiveDate::parse_from_str(MONDAY, "%Y-%m-%d").unwrap()),
+        school_time: None,
+    };
+    let app = app(state);
+    let n = unique();
+    let admin = sign_in(&app, &db, &format!("a{n}@test.local"), "Admin").await;
+    let bursar = sign_in(&app, &db, &format!("b{n}@test.local"), "Bursar").await;
+    let admit = |name: &str| json!({ "name": name, "gender": "F", "grade": 1, "passedInterview": true });
+    let mut pupils = Vec::new();
+    for name in ["Owes", "Overpaid"] {
+        pupils.push(send(&app, "POST", "/api/students", &admin, admit(name)).await.1);
+    }
+    for (pupil, amount) in pupils.iter().zip([30_000, 40_000]) {
+        let pay = json!({ "receiptCode": format!("T{amount}"), "accountNumber": pupil["admissionNumber"], "amountKES": amount, "method": "Cash" });
+        assert_eq!(send(&app, "POST", "/api/payments", &bursar, pay).await.0, 201);
+    }
+    let row = |all: &Value, i: usize| find(&all["students"], "id", pupils[i]["id"].as_str().unwrap()).unwrap().clone();
+    let read = async || send(&app, "GET", "/api/school", &admin, Value::Null).await.1;
+    let all = read().await;
+    assert_eq!((all["year"].as_i64(), all["term"].as_str()), (Some(2026), Some("Term 3")));
+    // The same amounts as before they moved to the database.
+    let totals: Vec<f64> = all["feeStructures"].as_array().unwrap().iter()
+        .map(|f| ["tuitionKES", "mealsKES", "activityKES", "booksLevyKES"].iter().map(|k| f[k].as_f64().unwrap()).sum())
+        .collect();
+    assert_eq!(totals, [36_000.0, 36_000.0, 39_000.0, 42_000.0, 45_000.0, 48_000.0]);
+    assert_eq!(row(&all, 0)["feeBalanceKES"].as_f64(), Some(6_000.0));
+
+    // A new fee leaves pupils already charged alone, unless told otherwise.
+    let mut fee = json!({ "tuitionKES": 27_000, "mealsKES": 6_500, "activityKES": 2_500, "booksLevyKES": 2_000 });
+    assert_eq!(send(&app, "PUT", "/api/fees/1", &bursar, fee.clone()).await.0, 403);
+    assert_eq!(send(&app, "PUT", "/api/fees/9", &admin, fee.clone()).await.0, 404);
+    assert_eq!(send(&app, "PUT", "/api/fees/1", &admin, fee.clone()).await.0, 204);
+    assert_eq!(row(&read().await, 0)["termFeeKES"].as_f64(), Some(36_000.0));
+    let newer = send(&app, "POST", "/api/students", &admin, admit("Newer")).await.1;
+    assert_eq!(find(&read().await["students"], "id", newer["id"].as_str().unwrap()).unwrap()["termFeeKES"].as_f64(), Some(38_000.0));
+    fee["applyNow"] = json!(true);
+    assert_eq!(send(&app, "PUT", "/api/fees/1", &admin, fee.clone()).await.0, 204);
+    assert_eq!(row(&read().await, 0)["feeBalanceKES"].as_f64(), Some(8_000.0));
+    fee["mealsKES"] = json!(-1);
+    assert_eq!(send(&app, "PUT", "/api/fees/1", &admin, fee).await.0, 400);
+
+    let next = json!({ "year": 2027, "term": "Term 1" });
+    assert_eq!(send(&app, "POST", "/api/term", &bursar, next.clone()).await.0, 403);
+    assert_eq!(send(&app, "POST", "/api/term", &admin, next.clone()).await.0, 204);
+    assert_eq!(send(&app, "POST", "/api/term", &admin, next).await.0, 409);
+    let all = read().await;
+    assert_eq!((all["year"].as_i64(), all["term"].as_str()), (Some(2027), Some("Term 1")));
+    let numbers = |i: usize| ["broughtForwardKES", "feePaidKES", "feeBalanceKES"].map(|k| row(&all, i)[k].as_f64().unwrap());
+    assert_eq!(numbers(0), [8_000.0, 0.0, 46_000.0]);
+    assert_eq!(numbers(1), [-2_000.0, 0.0, 36_000.0]);
+}
+
+#[tokio::test]
+async fn a_payment_counts_once_and_shows_to_the_parent() {
+    let s = school(MONDAY).await;
+    let child = s.pupil().await;
+    let number = admission(&s, &child).await;
+    let parent = parent_of(&s, &child).await;
+    let bursar = sign_in(&s.app, &s.db, &format!("b{}@test.local", unique()), "Bursar").await;
+    let pay = |receipt: &str, account: &str| json!({ "receiptCode": receipt, "accountNumber": account,
+        "amountKES": 5000, "payerName": "Uncle", "method": "M-Pesa Paybill" });
+    let (one, two) = (format!("R{}", unique()), format!("R{}", unique()));
+    assert_eq!(send(&s.app, "POST", "/api/payments", &bursar, pay(&one, &number)).await.0, 201);
+    assert_eq!(send(&s.app, "POST", "/api/payments", &bursar, pay(&one, &number)).await.0, 409);
+    let (_, unmatched, _) = send(&s.app, "POST", "/api/payments", &bursar, pay(&two, "WRONG")).await;
+    assert_eq!(unmatched["matched"], false);
+    let seen = s.get(&parent).await;
+    assert_eq!((&seen["students"][0]["feePaidKES"], seen["payments"].as_array().unwrap().len()), (&json!(5000.0), 1));
+    assert_eq!(seen["payments"][0]["payerName"], "");
+
+    let uri = format!("/api/payments/{}", unmatched["id"].as_str().unwrap());
+    let to = json!({ "admissionNumber": number });
+    assert_eq!(send(&s.app, "PATCH", &uri, &bursar, to.clone()).await.0, 204);
+    assert_eq!(send(&s.app, "PATCH", &uri, &bursar, to).await.0, 409);
+    assert_eq!(s.get(&parent).await["students"][0]["feePaidKES"], json!(10000.0));
+}
+
+#[tokio::test]
+async fn lists_are_kept_by_their_own_staff_and_stock_never_goes_below_zero() {
+    let s = school(MONDAY).await;
+    let child = s.pupil().await;
+    let number = admission(&s, &child).await;
+    let store = sign_in(&s.app, &s.db, &format!("st{}@test.local", unique()), "Store keeper").await;
+    let librarian = sign_in(&s.app, &s.db, &format!("li{}@test.local", unique()), "Librarian").await;
+    let bursar = sign_in(&s.app, &s.db, &format!("bu{}@test.local", unique()), "Bursar").await;
+    let title = format!("Book {}", unique());
+    let book = json!({ "title": title, "subject": "English", "grade": 5, "totalCopies": 1, "secret": "x" });
+    assert_eq!(send(&s.app, "POST", "/api/records/textbooks", &librarian, book.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", "/api/records/nothing", &s.admin, book.clone()).await.0, 404);
+    let (status, body, _) = send(&s.app, "POST", "/api/records/textbooks", &store, book).await;
+    assert_eq!(status, 201);
+    let id = body["id"].as_str().unwrap().to_owned();
+    let to = json!({ "admissionNumber": number });
+    let issue = format!("/api/records/textbooks/{id}/issue");
+    let (status, issued, _) = send(&s.app, "POST", &issue, &store, to.clone()).await;
+    assert_eq!(status, 201);
+    assert_eq!(send(&s.app, "POST", &issue, &store, to).await.0, 409);
+    let back = format!("/api/records/textbookIssues/{}", issued["id"].as_str().unwrap());
+    assert_eq!(send(&s.app, "PATCH", &back, &store, json!({})).await.0, 204);
+    assert_eq!(send(&s.app, "PATCH", &back, &store, json!({})).await.0, 409);
+    let seen = s.get(&store).await;
+    let book = find(&seen["textbooks"], "id", &id).unwrap();
+    assert_eq!(book["issuedCopies"].as_f64(), Some(0.0));
+    assert!(book.get("secret").is_none());
+    assert_eq!(s.get(&librarian).await["textbooks"], json!([]));
+
+    // Spending over the limit waits for an Admin, whoever asks for it.
+    let spend = json!({ "title": title, "vendor": "V", "amountKES": 60000, "category": "Kitchen", "status": "Approved" });
+    let id = send(&s.app, "POST", "/api/records/expenses", &bursar, spend).await.1["id"].as_str().unwrap().to_owned();
+    assert_eq!(find(&s.get(&bursar).await["expenses"], "id", &id).unwrap()["status"], "Pending approval");
+    let uri = format!("/api/records/expenses/{id}");
+    let decide = json!({ "decision": "Approved" });
+    assert_eq!(send(&s.app, "PATCH", &uri, &bursar, decide.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, decide).await.0, 204);
+
+    let kitchen = sign_in(&s.app, &s.db, &format!("ki{}@test.local", unique()), "Kitchen manager").await;
+    for tea in ["Tea", "Porridge"] {
+        let menu = json!({ "day": "Friday", "breakTea": tea, "lunchMain": "Rice" });
+        assert_eq!(send(&s.app, "POST", "/api/records/weeklyMenu", &kitchen, menu).await.0, 201);
+    }
+    let menu = s.get(&kitchen).await["weeklyMenu"].clone();
+    assert_eq!((menu.as_array().unwrap().len(), &menu[0]["breakTea"]), (1, &json!("Porridge")));
 }

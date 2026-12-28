@@ -18,11 +18,12 @@ import {
   inputClass,
 } from '../../components/ui';
 import { RecordForm, toOptions } from '../../components/ui/RecordForm';
+import { DepartmentsTab } from './DepartmentsTab';
 import { ClassesTab } from './ClassesTab';
 import { TimetableGrid } from './TimetableGrid';
 import { PERIODS } from './schoolDay';
 
-type Tab = 'profiles' | 'classes' | 'timetable' | 'attendance' | 'leave';
+type Tab = 'profiles' | 'departments' | 'classes' | 'timetable' | 'attendance' | 'leave';
 
 export const TeachersDomain: React.FC = () => {
   const { state, role, activeTeacherId, canAccessClass, addRecord, setSubjectTeacher, updateTeacherAttendance, decideLeave, requestLeave } = useSchool();
@@ -90,7 +91,7 @@ export const TeachersDomain: React.FC = () => {
                       phone: v.phone, email: v.email,
                       subjects: subjects.split(',').map((x) => x.trim()).filter(Boolean),
                       attendanceToday: 'Present', leaveStatus: 'None',
-                    }, 'Teachers', v.name)
+                    })
                   }
                 />
                 <RecordForm
@@ -132,7 +133,7 @@ export const TeachersDomain: React.FC = () => {
                       grade: taught.grade, stream: taught.stream, subject: taught.subject,
                       teacherId: taught.teacherId, teacherName: taught.teacherName,
                       day: v.day as TimetableSlot['day'], period: v.period, room: v.room,
-                    }, 'Teachers', `${taught.subject} ${v.day} ${v.period}`);
+                    });
                   }}
                 />
               </>
@@ -159,6 +160,7 @@ export const TeachersDomain: React.FC = () => {
         tabs={[
           { id: 'profiles', label: 'Profiles', count: teachers.length },
           { id: 'classes', label: 'Classes', count: classes.length },
+          ...(role === 'Admin' ? [{ id: 'departments', label: 'Departments' }] : []),
           { id: 'timetable', label: 'Timetable' },
           ...(isTeacher ? [] : [{ id: 'attendance', label: 'Attendance' }]),
           { id: 'leave', label: 'Leave', count: pendingLeaves },
@@ -204,6 +206,8 @@ export const TeachersDomain: React.FC = () => {
       )}
 
       {tab === 'classes' && <ClassesTab />}
+
+      {tab === 'departments' && <DepartmentsTab />}
 
       {tab === 'timetable' && <TimetableGrid />}
 

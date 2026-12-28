@@ -19,6 +19,7 @@ import { UniformDomain } from './domains/uniform/UniformDomain';
 import { BooksDomain } from './domains/books/BooksDomain';
 import { LibraryDomain } from './domains/library/LibraryDomain';
 import { ExamsDomain } from './domains/exams/ExamsDomain';
+import { CalendarPage } from './domains/calendar/CalendarPage';
 import { ParentPortal } from './domains/parent/ParentPortal';
 import { TeacherPortal } from './domains/teachers/TeacherPortal';
 
@@ -154,6 +155,14 @@ export default function App() {
                 element={
                   <RoleGuard path="/exams">
                     <ExamsDomain />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/calendar"
+                element={
+                  <RoleGuard path="/calendar">
+                    <CalendarPage />
                   </RoleGuard>
                 }
               />

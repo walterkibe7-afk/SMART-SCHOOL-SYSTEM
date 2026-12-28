@@ -1,357 +1,327 @@
-import React, { useMemo, useState } from 'react';
+// What a parent sees about each of their children. The server sends only their own children's records.
+import React, { useEffect, useState } from 'react';
 import {
+  BusTrip,
   formatDateDDMMYYYY,
   formatDateTimeEAT,
   formatKES,
-  scoreToCBC,
+  formatTimeEAT,
   useSchool,
 } from '../../data/schoolData';
-import {
-  Button,
-  Modal,
-  PageHeader,
-  StatusLabel,
-  inputClass,
-} from '../../components/ui';
+import { Button, PageHeader, StatusLabel, inputClass } from '../../components/ui';
+import { MARK_FILL } from '../teachers/schoolDay';
+import { CalendarList, comingUp } from '../calendar/CalendarList';
+import { ReportCard } from '../exams/ReportCard';
 
-type Lang = 'en' | 'sw';
+const t = {
+  title: 'Parent Portal', welcome: 'Welcome', classTeacher: 'Class teacher', none: 'Not assigned yet',
+  noChildren: 'No children are linked to this account yet. Ask the school office to link them.',
+  attendance: 'Attendance', today: 'Today', noneToday: 'No register has been taken today yet.', earlier: 'Earlier days',
+  Present: 'Present', Late: 'Late', Absent: 'Absent', lessons: 'lessons',
+  transport: 'School transport', noTransport: 'Your child does not use school transport.',
+  noTrip: 'No trip has started yet today.', Morning: 'Morning, to school', Evening: 'Evening, to home',
+  Waiting: 'Waiting for the bus', boarded: 'On the bus', school: 'Arrived at school', home: 'Dropped off', notRiding: 'Did not ride',
+  bus: 'Bus', driver: 'Driver', leaves: 'Leaves at', refreshes: 'This updates by itself.',
+  fees: 'Fees', termFee: 'Term fee', forward: 'From last term', paid: 'Paid', balance: 'Balance', cleared: 'Fees are fully paid.',
+  howToPay: 'Pay through the school office. Your balance changes once the payment is recorded.', receipts: 'Payments received',
+  results: 'Report card', noResults: 'No results have been published yet.', upcoming: 'Coming up',
+  note: 'Note to the class teacher', noteHint: 'Only the class teacher can read this.', send: 'Send note', sent: 'Sent.',
+  noTeacher: 'This class has no class teacher yet, so notes cannot be sent.', yourNotes: 'Your notes', seen: 'Read', unseen: 'Not read yet',
+  notices: 'School notices', year: 'School calendar',
+};
 
-const COPY = {
-  en: {
-    title: 'Parent Portal',
-    welcome: 'Welcome',
-    children: 'Your children',
-    classTeacher: 'Class teacher',
-    fees: 'Fee Balance & Receipts',
-    termFee: 'Term fee',
-    paid: 'Paid',
-    balance: 'Balance due',
-    payBtn: 'Pay via M-Pesa (STK Demo)',
-    cleared: 'Fees cleared for Term 3',
-    receipts: 'Recent receipts',
-    attendance: 'Attendance',
-    presentLabel: 'Present',
-    absentLabel: 'Absent',
-    lateLabel: 'Late',
-    results: 'Term 3 Results (CBC)',
-    transport: 'Transport Route',
-    bus: 'Bus',
-    driver: 'Driver',
-    amDep: 'Morning pick-up',
-    pmDep: 'Evening drop-off',
-    noTransport: 'Self drop-off / No bus route assigned.',
-    notices: 'School Notices',
-    paySuccess: 'Mock STK Push confirmed. Receipt',
-  },
-  sw: {
-    title: 'Tovuti ya Mzazi',
-    welcome: 'Karibu',
-    children: 'Watoto wako',
-    classTeacher: 'Mwalimu wa darasa',
-    fees: 'Salio la Karo na Risiti',
-    termFee: 'Karo ya muhula',
-    paid: 'Imelipwa',
-    balance: 'Salio lililobaki',
-    payBtn: 'Lipa kupitia M-Pesa (Jaribio)',
-    cleared: 'Karo ya Muhula wa 3 imekamilika',
-    receipts: 'Risiti za hivi karibuni',
-    attendance: 'Mahudhurio',
-    presentLabel: 'Alihudhuria',
-    absentLabel: 'Hakuwepo',
-    lateLabel: 'Alichelewa',
-    results: 'Matokeo ya Muhula wa 3 (CBC)',
-    transport: 'Njia ya Basi la Shule',
-    bus: 'Basi',
-    driver: 'Dereva',
-    amDep: 'Safari ya asubuhi',
-    pmDep: 'Safari ya jioni',
-    noTransport: 'Mzazi anamleta mwanafunzi mwenyewe.',
-    notices: 'Matangazo ya Shule',
-    paySuccess: 'Malipo ya M-Pesa yamekamilika (Jaribio). Risiti',
-  },
+const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+    <h2 className="text-base font-semibold text-[#0C1C33]">{title}</h2>
+    {children}
+  </section>
+);
+
+const Badge: React.FC<{ mark: keyof typeof MARK_FILL }> = ({ mark }) => (
+  <span className={`px-2.5 py-1 rounded-md border text-[12px] font-semibold ${MARK_FILL[mark]}`}>{t[mark]}</span>
+);
+
+/** The steps of one trip, with the time each was reached. */
+const Ride: React.FC<{ trip: BusTrip; childId: string }> = ({ trip, childId }) => {
+  const ride = trip.pupils.find((p) => p.studentId === childId);
+  if (!ride) return null;
+  const steps = [
+    { label: t.Waiting, at: trip.startedAt, done: true },
+    { label: t.boarded, at: ride.boardedAt, done: Boolean(ride.boardedAt) },
+    { label: trip.shift === 'Morning' ? t.school : t.home, at: ride.droppedAt, done: Boolean(ride.droppedAt) },
+  ];
+  return (
+    <div className="p-4 bg-[#F6F7F9] rounded-lg">
+      <p className="text-sm font-semibold text-[#0C1C33]">{t[trip.shift]}</p>
+      {ride.status === 'Not riding' ? (
+        <p className="mt-2 text-sm font-medium text-[#B45309]">{t.notRiding}</p>
+      ) : (
+        <ol className="mt-3 space-y-2">
+          {steps.map((s) => (
+            <li key={s.label} className="flex items-center gap-3 text-sm">
+              <span aria-hidden="true" className={`w-3 h-3 rounded-full border-2 shrink-0 ${s.done ? 'bg-[#15803D] border-[#15803D]' : 'border-slate-300'}`} />
+              <span className={`flex-1 ${s.done ? 'font-medium text-[#0C1C33]' : 'text-slate-500'}`}>{s.label}</span>
+              {s.done && s.at && <span className="font-mono tabular-nums text-[13px] text-slate-600">{formatTimeEAT(s.at)}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+};
+
+const NoteForm: React.FC<{ studentId: string }> = ({ studentId }) => {
+  const { sendParentNote } = useSchool();
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    const res = await sendParentNote(studentId, body);
+    setBusy(false);
+    if (!res.ok) return setError(res.error ?? '');
+    setBody('');
+    setSent(true);
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <textarea
+        aria-label={t.note}
+        rows={3}
+        maxLength={1000}
+        required
+        value={body}
+        onChange={(e) => { setBody(e.target.value); setSent(false); }}
+        className={inputClass}
+      />
+      <p className="text-[12px] text-slate-500">{t.noteHint}</p>
+      {error && <p role="alert" className="text-sm font-medium text-[#B91C1C]">{error}</p>}
+      {sent && <p role="status" className="text-sm font-medium text-[#15803D]">{t.sent}</p>}
+      <Button type="submit" disabled={busy || !body.trim()}>{t.send}</Button>
+    </form>
+  );
 };
 
 export const ParentPortal: React.FC = () => {
-  const { state, role, parentId, sendStkPushMock } = useSchool();
+  const { state, role, parentId, today, userName, reload } = useSchool();
   // An Admin picks whose portal to preview; a parent only ever gets their own.
   const [previewId, setPreviewId] = useState('');
-  const [lang, setLang] = useState<Lang>('en');
-  const t = COPY[lang];
+  const [selectedId, setSelectedId] = useState('');
 
-  const parent =
-    role === 'Admin'
-      ? state.guardians.find((g) => g.id === previewId) ?? state.guardians[0]
-      : state.guardians.find((g) => g.id === parentId);
-  const children = useMemo(
-    () => state.students.filter((s) => parent && s.guardianIds.includes(parent.id)),
-    [state.students, parent?.id],
-  );
+  // Keeps the bus and the registers current while the page is open.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void reload();
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [reload]);
 
-  const [selectedChildId, setSelectedChildId] = useState(children[0]?.id ?? '');
-  const child = children.find((c) => c.id === selectedChildId) ?? children[0];
+  const preview = role === 'Admin';
+  const parent = preview
+    ? state.guardians.find((g) => g.id === previewId) ?? state.guardians[0]
+    : state.guardians.find((g) => g.id === parentId);
+  // The server has already kept only a parent's own children.
+  const children = preview ? state.students.filter((s) => parent && s.guardianIds.includes(parent.id)) : state.students;
+  const child = children.find((c) => c.id === selectedId) ?? children[0];
 
-  const [payOpen, setPayOpen] = useState(false);
-  const [payReceipt, setPayReceipt] = useState('');
-
-  const preview = role === 'Admin' && state.guardians.length > 0 && (
+  const picker = preview && state.guardians.length > 0 && (
     <select aria-label="Preview as parent" value={parent?.id} onChange={(e) => setPreviewId(e.target.value)} className={inputClass}>
       {state.guardians.map((g) => <option key={g.id} value={g.id}>Preview as {g.name}</option>)}
     </select>
   );
 
-  if (!parent || !child) {
+  if (!child) {
     return (
       <div className="max-w-3xl mx-auto space-y-4">
-        {preview}
-        <p className="text-sm text-slate-600">No children are linked to this account yet.</p>
+        {picker}
+        <p className="text-sm text-slate-600">{t.noChildren}</p>
       </div>
     );
   }
 
-  const receipts = state.payments.filter((p) => p.matchedStudentId === child.id);
-  const childMarks = state.examMarks.filter((m) => m.studentId === child.id);
+  const teacherOf = (c: typeof child) => state.streams.find((s) => s.grade === c.grade && s.stream === c.stream)?.classTeacherName;
+  const lessons = state.registerSubmissions
+    .flatMap((r) => r.entries.filter((e) => e.studentId === child.id).map((e) => ({ id: r.id, date: r.date, period: r.period, subject: r.subject, status: e.status })))
+    .sort((a, b) => a.period.localeCompare(b.period));
+  const todays = lessons.filter((l) => l.date === today);
+  const days = [...new Set(lessons.filter((l) => l.date !== today).map((l) => l.date))].sort().reverse().slice(0, 10);
+
   const route = state.routes.find((r) => r.id === child.transportRouteId);
-  const bus = route ? state.buses.find((b) => b.id === route.assignedBusId) : null;
+  const bus = state.buses.find((b) => b.id === route?.assignedBusId);
+  const trips = state.trips.filter((x) => x.date === today && x.pupils.some((p) => p.studentId === child.id));
 
-  // Attendance summary from submitted registers
-  const attEntries = state.registerSubmissions
-    .flatMap((sub) => sub.entries.map((e) => ({ ...e, date: sub.date, lesson: sub.lesson })))
-    .filter((e) => e.admissionNumber === child.admissionNumber);
-
-  const presentCount = attEntries.filter((e) => e.status === 'Present').length;
-  const lateCount = attEntries.filter((e) => e.status === 'Late').length;
-  const absentCount = attEntries.filter((e) => e.status === 'Absent').length;
-
-  const handlePayDemo = () => {
-    if (child.feeBalanceKES <= 0) return;
-    const pay = sendStkPushMock(child.admissionNumber, parent.phone, child.feeBalanceKES);
-    setPayReceipt(`${t.paySuccess}: ${pay.receiptCode} (${formatKES(pay.amountKES)})`);
-  };
+  const receipts = state.payments.filter((p) => p.matchedStudentId === child.id);
+  const upcoming = state.examEvents
+    .filter((e) => e.status === 'Scheduled' && e.grade === child.grade && (!e.stream || e.stream === child.stream))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const notes = state.parentNotes.filter((n) => n.studentId === child.id);
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <PageHeader
         title={t.title}
-        subtitle={`${t.welcome}, ${parent.name}`}
+        subtitle={`${t.welcome}, ${parent?.name ?? userName}`}
         domain="parent"
-        action={
-          <div className="inline-flex items-center p-1 bg-slate-200/80 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setLang('en')}
-              className={`px-3 py-1.5 min-h-[36px] text-[13px] font-semibold rounded-md cursor-pointer ${
-                lang === 'en' ? 'bg-white text-[#0C1C33] shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('sw')}
-              className={`px-3 py-1.5 min-h-[36px] text-[13px] font-semibold rounded-md cursor-pointer ${
-                lang === 'sw' ? 'bg-white text-[#0C1C33] shadow-xs' : 'text-slate-600'
-              }`}
-            >
-              Kiswahili
-            </button>
-          </div>
-        }
       />
+      {picker}
 
-      {preview}
-
-      {/* Child Switcher */}
-      <div className="space-y-2">
-        <p className="text-[13px] font-medium text-slate-600">{t.children}</p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {children.map((ch) => {
-            const active = ch.id === child.id;
-            const teacher = state.streams.find((s) => s.grade === ch.grade && s.stream === ch.stream)?.classTeacherName;
-            return (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => {
-                  setSelectedChildId(ch.id);
-                  setPayReceipt('');
-                }}
-                className={`text-left p-4 rounded-xl border min-h-[72px] transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#132A4A] text-white border-[#132A4A]'
-                    : 'bg-white text-[#0C1C33] border-slate-200 hover:border-[#1B3A61]'
-                }`}
-              >
-                <p className="text-base font-semibold">{ch.name}</p>
-                <p className={`text-[13px] font-mono tabular-nums mt-0.5 ${active ? 'text-slate-200' : 'text-slate-600'}`}>
-                  {ch.admissionNumber} · Grade {ch.grade} {ch.stream}
-                  {teacher && <span className="block">{t.classTeacher}: {teacher}</span>}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {children.map((c) => {
+          const active = c.id === child.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setSelectedId(c.id)}
+              className={`text-left p-4 rounded-xl border cursor-pointer transition-colors ${active ? 'bg-[#132A4A] text-white border-[#132A4A]' : 'bg-white text-[#0C1C33] border-slate-200 hover:border-[#1B3A61]'}`}
+            >
+              <span className="block text-base font-semibold">{c.name}</span>
+              <span className={`block text-[13px] mt-0.5 ${active ? 'text-slate-200' : 'text-slate-600'}`}>
+                {c.admissionNumber} · Grade {c.grade} {c.stream}
+              </span>
+              <span className={`block text-[13px] ${active ? 'text-slate-200' : 'text-slate-600'}`}>
+                {t.classTeacher}: {teacherOf(c) || t.none}
+              </span>
+              <span className="block mt-2 text-sm font-semibold">{t.balance}: {formatKES(c.feeBalanceKES)}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Fees */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#0C1C33]">{t.fees}</h2>
-          <span className="font-mono text-[12px] text-slate-500">Paybill 408210 · {child.admissionNumber}</span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3 text-center sm:text-left">
-          <div className="p-3 bg-[#F6F7F9] rounded-lg">
-            <p className="text-[12px] text-slate-500">{t.termFee}</p>
-            <p className="font-mono tabular-nums font-semibold text-sm sm:text-base text-[#0C1C33] mt-0.5">
-              {formatKES(child.termFeeKES)}
-            </p>
-          </div>
-          <div className="p-3 bg-[#F6F7F9] rounded-lg">
-            <p className="text-[12px] text-slate-500">{t.paid}</p>
-            <p className="font-mono tabular-nums font-semibold text-sm sm:text-base text-[#15803D] mt-0.5">
-              {formatKES(child.feePaidKES)}
-            </p>
-          </div>
-          <div className="p-3 bg-[#F6F7F9] rounded-lg">
-            <p className="text-[12px] text-slate-500">{t.balance}</p>
-            <p className={`font-mono tabular-nums font-semibold text-sm sm:text-base mt-0.5 ${child.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-[#15803D]'}`}>
-              {formatKES(child.feeBalanceKES)}
-            </p>
-          </div>
-        </div>
-
-        {/* The payment is a mock, so a parent must not be able to clear their own balance with it. */}
-        {child.feeBalanceKES > 0 ? (
-          role === 'Admin' && <Button variant="accent" className="w-full" onClick={() => setPayOpen(true)}>
-            {t.payBtn} · {formatKES(child.feeBalanceKES)}
-          </Button>
-        ) : (
-          <p className="text-sm font-medium text-[#15803D]">{t.cleared}</p>
-        )}
-
-        {payReceipt && (
-          <div className="p-3 bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg text-sm font-medium text-[#15803D]">
-            {payReceipt}
-          </div>
-        )}
-
-        {receipts.length > 0 && (
-          <div className="pt-3 border-t border-slate-100 space-y-2">
-            <p className="text-[12px] font-semibold text-slate-500">{t.receipts}</p>
-            {receipts.map((r) => (
-              <div key={r.id} className="flex items-center justify-between text-[13px] py-1">
-                <div>
-                  <span className="font-mono font-semibold text-[#132A4A]">{r.receiptCode}</span>
-                  <span className="text-slate-500 ml-2 font-mono text-[12px]">{formatDateTimeEAT(r.paidAt)}</span>
-                </div>
-                <span className="font-mono tabular-nums font-semibold text-[#0C1C33]">{formatKES(r.amountKES)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Attendance */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <h2 className="text-base font-semibold text-[#0C1C33]">{t.attendance}</h2>
-        <div className="grid grid-cols-3 gap-3">
-          <div className="p-3 bg-[#F0FDF4] rounded-lg">
-            <p className="text-[12px] text-[#166534]">{t.presentLabel}</p>
-            <p className="font-mono text-xl font-semibold text-[#15803D] mt-0.5">{presentCount}</p>
-          </div>
-          <div className="p-3 bg-[#FFFBEB] rounded-lg">
-            <p className="text-[12px] text-[#92400E]">{t.lateLabel}</p>
-            <p className="font-mono text-xl font-semibold text-[#B45309] mt-0.5">{lateCount}</p>
-          </div>
-          <div className="p-3 bg-[#FEF2F2] rounded-lg">
-            <p className="text-[12px] text-[#991B1B]">{t.absentLabel}</p>
-            <p className="font-mono text-xl font-semibold text-[#B91C1C] mt-0.5">{absentCount}</p>
-          </div>
-        </div>
-      </section>
-
-      {/* Results */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-        <h2 className="text-base font-semibold text-[#0C1C33]">{t.results}</h2>
-        <div className="divide-y divide-slate-100">
-          {childMarks.map((mk) => (
-            <div key={mk.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
-              <span className="font-medium text-[#0C1C33]">{mk.subject}</span>
-              <div className="text-right">
-                <span className="font-mono tabular-nums font-semibold mr-3">{mk.score ?? '—'}%</span>
-                <StatusLabel severity={mk.score !== null && mk.score >= 65 ? 'green' : 'amber'}>
-                  {scoreToCBC(mk.score)}
-                </StatusLabel>
-              </div>
-            </div>
+      <Section title={t.attendance}>
+        <h3 className="text-[13px] font-semibold text-slate-600">{t.today}, {formatDateDDMMYYYY(today)}</h3>
+        {todays.length === 0 && <p className="text-sm text-slate-600">{t.noneToday}</p>}
+        <ul className="divide-y divide-slate-100">
+          {todays.map((l) => (
+            <li key={l.id} className="py-2 flex items-center justify-between gap-3 text-sm">
+              <span><span className="font-mono mr-3">{l.period}</span>{l.subject}</span>
+              <Badge mark={l.status} />
+            </li>
           ))}
-        </div>
-      </section>
-
-      {/* Transport */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-2">
-        <h2 className="text-base font-semibold text-[#0C1C33]">{t.transport}</h2>
-        {route && bus ? (
-          <div className="text-sm space-y-1.5">
-            <p className="font-semibold text-[#132A4A]">{route.name}</p>
-            <p className="text-slate-600">{route.stops.join(' → ')}</p>
-            <div className="pt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-mono tabular-nums text-slate-700">
-              <span>{t.bus}: {bus.regNumber}</span>
-              <span>{t.amDep}: {route.morningDeparture} EAT</span>
-              <span>{t.pmDep}: {route.eveningDeparture} EAT</span>
-            </div>
-            <p className="text-[13px] text-slate-600">{t.driver}: {bus.driverName} ({bus.driverPhone})</p>
-          </div>
-        ) : (
-          <p className="text-sm text-slate-600">{t.noTransport}</p>
-        )}
-      </section>
-
-      {/* Notices */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200">
-          <h2 className="text-base font-semibold text-[#0C1C33]">{t.notices}</h2>
-        </div>
-        <div className="divide-y divide-slate-100">
-          {state.notices.map((n) => (
-            <div key={n.id} className="p-5">
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#0C1C33]">
-                  {lang === 'en' ? n.titleEn : n.titleSw}
-                </h3>
-                <span className="font-mono tabular-nums text-[12px] text-slate-500 shrink-0">
-                  {formatDateDDMMYYYY(n.date)}
+        </ul>
+        {days.length > 0 && <h3 className="pt-2 text-[13px] font-semibold text-slate-600">{t.earlier}</h3>}
+        {days.map((day) => {
+          const list = lessons.filter((l) => l.date === day);
+          return (
+            <details key={day} className="border border-slate-200 rounded-lg">
+              <summary className="p-3 cursor-pointer text-sm">
+                <span className="font-medium text-[#0C1C33]">{formatDateDDMMYYYY(day)}</span>
+                <span className="ml-2 text-slate-600">
+                  {(['Present', 'Late', 'Absent'] as const)
+                    .map((m) => [m, list.filter((l) => l.status === m).length] as const)
+                    .filter(([, n]) => n > 0)
+                    .map(([m, n]) => `${t[m]} ${n}`)
+                    .join(', ')}
                 </span>
+              </summary>
+              <ul className="px-3 pb-2 divide-y divide-slate-100">
+                {list.map((l) => (
+                  <li key={l.id} className="py-2 flex items-center justify-between gap-3 text-sm">
+                    <span><span className="font-mono mr-3">{l.period}</span>{l.subject}</span>
+                    <Badge mark={l.status} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          );
+        })}
+      </Section>
+
+      <Section title={t.transport}>
+        {!route && trips.length === 0 ? (
+          <p className="text-sm text-slate-600">{t.noTransport}</p>
+        ) : (
+          <>
+            {route && (
+              <div className="text-sm text-slate-700 space-y-1">
+                <p className="font-semibold text-[#132A4A]">{route.name}</p>
+                <p>{t.leaves}: {route.morningDeparture} / {route.eveningDeparture}</p>
+                {bus && <p>{t.bus}: {bus.regNumber} · {t.driver}: {bus.driverName} (<a className="underline" href={`tel:${bus.driverPhone}`}>{bus.driverPhone}</a>)</p>}
               </div>
-              <p className="text-[13px] text-slate-600 mt-1 leading-relaxed">
-                {lang === 'en' ? n.bodyEn : n.bodySw}
-              </p>
+            )}
+            {trips.length === 0 && <p className="text-sm text-slate-600">{t.noTrip}</p>}
+            {trips.map((x) => <Ride key={x.id} trip={x} childId={child.id} />)}
+            <p className="text-[12px] text-slate-500">{t.refreshes}</p>
+          </>
+        )}
+      </Section>
+
+      <Section title={t.fees}>
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {[
+            ...(child.broughtForwardKES ? [[t.forward, child.broughtForwardKES, 'text-[#0C1C33]'] as const] : []),
+            [t.termFee, child.termFeeKES, 'text-[#0C1C33]'],
+            [t.paid, child.feePaidKES, 'text-[#15803D]'],
+            [t.balance, child.feeBalanceKES, child.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-[#15803D]'],
+          ].map(([label, amount, colour]) => (
+            <div key={label} className="p-3 bg-[#F6F7F9] rounded-lg">
+              <dt className="text-[12px] text-slate-500">{label}</dt>
+              <dd className={`font-mono tabular-nums font-semibold ${colour}`}>{formatKES(Number(amount))}</dd>
             </div>
           ))}
-        </div>
-      </section>
+        </dl>
+        <p className="text-sm text-slate-600">{child.feeBalanceKES > 0 ? t.howToPay : t.cleared}</p>
+        {receipts.length > 0 && <h3 className="pt-2 text-[13px] font-semibold text-slate-600">{t.receipts}</h3>}
+        <ul className="divide-y divide-slate-100">
+          {receipts.map((r) => (
+            <li key={r.id} className="py-2 flex items-center justify-between gap-3 text-[13px]">
+              <span><span className="font-mono font-semibold">{r.receiptCode}</span> <span className="text-slate-600">{formatDateTimeEAT(r.paidAt)}</span></span>
+              <span className="font-mono tabular-nums font-semibold">{formatKES(r.amountKES)}</span>
+            </li>
+          ))}
+        </ul>
+      </Section>
 
-      <Modal open={payOpen} onClose={() => setPayOpen(false)} title={t.payBtn}>
-        <div className="space-y-4 text-sm">
-          <p className="text-slate-600">
-            {lang === 'en'
-              ? `Confirm simulated M-Pesa STK Push of ${formatKES(child.feeBalanceKES)} to ${parent.phone} for ${child.name} (${child.admissionNumber}).`
-              : `Thibitisha malipo ya majaribio ya M-Pesa ya ${formatKES(child.feeBalanceKES)} kwa namba ${parent.phone} kwa ${child.name} (${child.admissionNumber}).`}
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setPayOpen(false)}>Cancel</Button>
-            <Button
-              variant="accent"
-              onClick={() => {
-                handlePayDemo();
-                setPayOpen(false);
-              }}
-            >
-              Confirm
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      <Section title={t.results}>
+        <ReportCard key={child.id} student={child} releasedOnly emptyText={t.noResults} />
+        {upcoming.length > 0 && <h3 className="pt-2 text-[13px] font-semibold text-slate-600">{t.upcoming}</h3>}
+        <ul className="divide-y divide-slate-100 text-sm">
+          {upcoming.map((e) => (
+            <li key={e.id} className="py-2">{e.kind}: {e.name}, {e.subject} · {formatDateDDMMYYYY(e.date)} {e.time}</li>
+          ))}
+        </ul>
+      </Section>
+
+      {comingUp(state.calendar, today).length > 0 && (
+        <Section title={t.year}>
+          <CalendarList entries={comingUp(state.calendar, today)} />
+        </Section>
+      )}
+
+      {!preview && (
+        <Section title={t.note}>
+          {teacherOf(child) ? <NoteForm key={child.id} studentId={child.id} /> : <p className="text-sm text-slate-600">{t.noTeacher}</p>}
+          {notes.length > 0 && <h3 className="pt-2 text-[13px] font-semibold text-slate-600">{t.yourNotes}</h3>}
+          <ul className="divide-y divide-slate-100">
+            {notes.map((n) => (
+              <li key={n.id} className="py-3">
+                <p className="text-sm text-[#0C1C33] whitespace-pre-wrap break-words">{n.body}</p>
+                <p className="mt-1 text-[12px] text-slate-500">
+                  {n.guardianName} → {n.teacherName} · {formatDateTimeEAT(n.sentAt)} · {n.readAt ? t.seen : t.unseen}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {state.notices.length > 0 && (
+        <Section title={t.notices}>
+          <ul className="divide-y divide-slate-100">
+            {state.notices.map((n) => (
+              <li key={n.id} className="py-3">
+                <p className="text-sm font-semibold text-[#0C1C33]">{n.titleEn}</p>
+                <p className="text-[12px] text-slate-500">{formatDateDDMMYYYY(n.date)}</p>
+                <p className="mt-1 text-sm text-slate-600">{n.bodyEn}</p>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
     </div>
   );
 };

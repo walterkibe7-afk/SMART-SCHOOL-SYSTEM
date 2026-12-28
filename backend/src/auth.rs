@@ -25,6 +25,7 @@ const PAUSE_SECONDS: i64 = 15 * 60;
 #[derive(Clone)]
 pub struct User {
     pub id: String,
+    /// The email or phone number they signed in with. In a family account it says which parent this is.
     pub username: String,
     pub name: String,
     pub role: String,
@@ -34,6 +35,19 @@ pub struct User {
 }
 
 impl User {
+    /// Someone acting from a command on the server, with no session.
+    pub(crate) fn on_server(username: &str, name: &str, role: &str) -> Self {
+        User {
+            id: String::new(),
+            username: username.to_owned(),
+            name: name.to_owned(),
+            role: role.to_owned(),
+            must_change_password: false,
+            version: 0,
+            session_key: String::new(),
+        }
+    }
+
     fn json(&self) -> Value {
         json!({
             "username": self.username,
@@ -92,10 +106,10 @@ fn now() -> i64 {
 }
 
 /// Starts a session and returns the `Set-Cookie` value.
-async fn start_session(state: &AppState, user_id: &str, version: i32) -> Result<String> {
+async fn start_session(state: &AppState, user_id: &str, version: i32, login: &str) -> Result<String> {
     let token: String = password::random_bytes::<32>()?.iter().map(|b| format!("{b:02x}")).collect();
     let mut redis = redis_connection(state).await?;
-    let value = format!("{user_id} {version} {}", now());
+    let value = format!("{user_id} {version} {} {login}", now());
     redis.set_ex::<_, _, ()>(session_key(&token), value, IDLE_SECONDS as u64).await?;
     Ok(cookie(state, &token, MAX_SECONDS))
 }
@@ -110,12 +124,17 @@ async fn current_user(state: &AppState, headers: &HeaderMap) -> Result<Option<Us
     let (Some(id), Some(version), Some(started)) = (parts.next(), parts.next(), parts.next()) else {
         return Ok(None);
     };
+    let login = parts.next();
     let left = started.parse::<i64>().unwrap_or(0) + MAX_SECONDS - now();
+    // A parent whose number was taken off the account no longer matches, which ends their session.
     let row: Option<(String, String, String, bool, i32)> = sqlx::query_as(
-        "SELECT username, display_name, role, must_change_password, session_version
-         FROM users WHERE id::text = $1 AND disabled_at IS NULL AND NOT awaiting_approval",
+        "SELECT coalesce($2, username), CASE WHEN second_phone = $2 THEN second_name ELSE display_name END,
+                role, must_change_password, session_version
+         FROM users WHERE id::text = $1 AND disabled_at IS NULL AND NOT awaiting_approval
+             AND ($2 IS NULL OR $2 IN (username, second_phone))",
     )
     .bind(id)
+    .bind(login)
     .fetch_optional(&state.db)
     .await?;
     match row {
@@ -201,8 +220,18 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         return reject(StatusCode::UNAUTHORIZED, WRONG);
     }
 
+    let row: Option<(String, String, String, bool, i32, String, bool, String)> = sqlx::query_as(
+        "SELECT id::text, CASE WHEN second_phone = $1 THEN second_name ELSE display_name END, role,
+                must_change_password, session_version, password_hash, awaiting_approval, username
+         FROM users WHERE (username = $1 OR second_phone = $1) AND disabled_at IS NULL",
+    )
+    .bind(&username)
+    .fetch_optional(&state.db)
+    .await?;
+
     // Counted before the password is checked, so parallel guesses cannot slip past the limit.
-    let failures = format!("login_fail:{username}");
+    // Counted per account, so a second phone number does not double the guesses.
+    let failures = format!("login_fail:{}", row.as_ref().map_or(&username, |r| &r.7));
     let mut redis = redis_connection(&state).await?;
     let (attempts,): (i64,) = redis::pipe()
         .cmd("SET").arg(&failures).arg(0).arg("EX").arg(PAUSE_SECONDS).arg("NX").ignore()
@@ -213,16 +242,8 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Value>) -> Re
         return reject(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again in 15 minutes.");
     }
 
-    let row: Option<(String, String, String, bool, i32, String, bool)> = sqlx::query_as(
-        "SELECT id::text, display_name, role, must_change_password, session_version, password_hash,
-                awaiting_approval
-         FROM users WHERE username = $1 AND disabled_at IS NULL",
-    )
-    .bind(&username)
-    .fetch_optional(&state.db)
-    .await?;
     let correct = password::verify(given, row.as_ref().map(|r| r.5.clone())).await?;
-    let Some((id, name, role, must_change_password, version, _, awaiting_approval)) = row.filter(|_| correct) else {
+    let Some((id, name, role, must_change_password, version, _, awaiting_approval, _)) = row.filter(|_| correct) else {
         if attempts == MAX_FAILURES {
             redis.expire::<_, ()>(&failures, PAUSE_SECONDS).await?;
         }
@@ -235,7 +256,7 @@ pub async fn login(State(state): State<AppState>, Json(body): Json<Value>) -> Re
     if awaiting_approval {
         return reject(StatusCode::FORBIDDEN, "Your account is waiting for an Admin to approve it.");
     }
-    let set_cookie = start_session(&state, &id, version).await?;
+    let set_cookie = start_session(&state, &id, version, &username).await?;
     audit(&state, &username, &role, "Signed In", "").await?;
     let user = User { id, username, name, role, must_change_password, version, session_key: String::new() };
     Ok(([(header::SET_COOKIE, set_cookie)], Json(user.json())).into_response())
@@ -285,7 +306,7 @@ pub async fn change_password(
     .await?;
     let mut redis = redis_connection(&state).await?;
     redis.del::<_, ()>(&user.session_key).await?;
-    let set_cookie = start_session(&state, &user.id, version).await?;
+    let set_cookie = start_session(&state, &user.id, version, &user.username).await?;
     audit(&state, &user.username, &user.role, "Password Changed", "").await?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, set_cookie)]).into_response())
 }

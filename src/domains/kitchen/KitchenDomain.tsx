@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatDateDDMMYYYY, formatKES, getTodayISO, useSchool } from '../../data/schoolData';
+import { formatDateDDMMYYYY, formatKES, useSchool } from '../../data/schoolData';
 import {
   Button,
   Field,
@@ -70,7 +70,7 @@ export const KitchenDomain: React.FC = () => {
               onSave={(v) =>
                 addRecord('suppliers', {
                   name: v.name, category: v.category, phone: v.phone, location: v.location, paymentTerms: v.paymentTerms,
-                }, 'Kitchen', v.name)
+                })
               }
             />
             <RecordForm
@@ -87,8 +87,8 @@ export const KitchenDomain: React.FC = () => {
               onSave={(v) =>
                 addRecord('kitchenStock', {
                   name: v.name, unit: v.unit, quantity: Number(v.quantity), reorderLevel: Number(v.reorderLevel),
-                  unitCostKES: Number(v.unitCostKES), supplierId: v.supplierId, lastRestocked: getTodayISO(),
-                }, 'Kitchen', v.name)
+                  unitCostKES: Number(v.unitCostKES), supplierId: v.supplierId,
+                })
               }
             />
             <Button variant="primary" size="sm" onClick={() => setMealOpen(true)}>Log meal count</Button>

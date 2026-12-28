@@ -46,8 +46,8 @@ export const LibraryDomain: React.FC = () => {
               onSave={(v) =>
                 addRecord('libraryBooks', {
                   title: v.title, author: v.author, isbn: v.isbn, category: v.category as 'Fiction', shelf: v.shelf,
-                  totalCopies: Number(v.totalCopies), availableCopies: Number(v.totalCopies),
-                }, 'Library', v.title)
+                  totalCopies: Number(v.totalCopies),
+                })
               }
             />
             <Button variant="primary" size="sm" onClick={() => setLoanOpen(true)}>Lend book</Button>

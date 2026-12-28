@@ -6,7 +6,6 @@ import {
   Student,
   formatDateTimeEAT,
   formatKES,
-  getTodayISO,
   useSchool,
 } from '../../data/schoolData';
 import {
@@ -24,7 +23,7 @@ import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 type Tab = 'students' | 'guardians' | 'sms';
 
 export const StudentsDomain: React.FC = () => {
-  const { state, role, isOffline, canAccessClass, sendSms, addRecord, assignStudent } = useSchool();
+  const { state, role, canAccessClass, sendSms, addRecord, assignStudent } = useSchool();
   const canManage = role === 'Admin' || role === 'Registrar';
   const [tab, setTab] = useState<Tab>('students');
   const [query, setQuery] = useState('');
@@ -63,7 +62,7 @@ export const StudentsDomain: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Students & Parents"
-        subtitle="Class lists, guardian directory, and parent SMS log"
+        subtitle="Class lists, guardian directory, and message log"
         domain="students"
         action={
           <>
@@ -84,7 +83,7 @@ export const StudentsDomain: React.FC = () => {
                     name: v.name, phone: v.phone, email: v.email, location: v.location,
                     relationship: relationship as 'Mother' | 'Father' | 'Guardian',
                     studentIds: children ? children.split(',') : [],
-                  }, 'Students & Parents', v.name)
+                  })
                 }
               />
             )}
@@ -93,21 +92,18 @@ export const StudentsDomain: React.FC = () => {
                 button="Post notice"
                 title="Post a notice to parents"
                 fields={[
-                  { name: 'titleEn', label: 'Title (English)' },
-                  { name: 'bodyEn', label: 'Message (English)' },
-                  { name: 'titleSw', label: 'Title (Kiswahili)' },
-                  { name: 'bodySw', label: 'Message (Kiswahili)' },
+                  { name: 'titleEn', label: 'Title' },
+                  { name: 'bodyEn', label: 'Message' },
                 ]}
                 onSave={(v) =>
                   addRecord('notices', {
-                    titleEn: v.titleEn, bodyEn: v.bodyEn, titleSw: v.titleSw, bodySw: v.bodySw,
-                    date: getTodayISO(), audience: 'All Parents',
-                  }, 'Students & Parents', v.titleEn)
+                    titleEn: v.titleEn, bodyEn: v.bodyEn,
+                  })
                 }
               />
             )}
             <Button variant="primary" size="sm" onClick={() => setSmsOpen(true)}>
-              Send SMS
+              Log message
             </Button>
           </>
         }
@@ -117,7 +113,7 @@ export const StudentsDomain: React.FC = () => {
         tabs={[
           { id: 'students', label: 'Class Lists', count: visibleStudents.length },
           { id: 'guardians', label: 'Guardians', count: guardians.length },
-          { id: 'sms', label: 'SMS Log', count: state.smsLogs.length },
+          { id: 'sms', label: 'Message Log', count: state.smsLogs.length },
         ]}
         active={tab}
         onChange={(id) => setTab(id as Tab)}
@@ -212,13 +208,13 @@ export const StudentsDomain: React.FC = () => {
                 <p className="text-sm font-semibold text-[#0C1C33]">
                   {m.recipientName} <span className="font-mono font-normal text-slate-500">({m.phone})</span>
                 </p>
-                <StatusLabel severity={m.status === 'Delivered' ? 'green' : m.status === 'Queued offline' ? 'amber' : 'red'}>
+                <StatusLabel severity="amber">
                   {m.status}
                 </StatusLabel>
               </div>
               <p className="text-[13px] text-slate-700">{m.message}</p>
               <p className="text-[12px] font-mono tabular-nums text-slate-500">
-                {m.category} · {m.sentBy} · {formatDateTimeEAT(m.sentAt)}
+                {m.category} · {m.sentBy} · {formatDateTimeEAT(m.createdAt)}
               </p>
             </div>
           ))}
@@ -285,7 +281,7 @@ export const StudentsDomain: React.FC = () => {
                     setSmsOpen(true);
                   }}
                 >
-                  Send SMS to guardian
+                  Log message to guardian
                 </Button>
               )}
             </div>
@@ -293,8 +289,9 @@ export const StudentsDomain: React.FC = () => {
         })()}
       </Modal>
 
-      <Modal open={smsOpen} onClose={() => setSmsOpen(false)} title="Send SMS message">
+      <Modal open={smsOpen} onClose={() => setSmsOpen(false)} title="Log a message">
         <div className="space-y-4">
+          <p className="text-[13px] font-medium text-[#B45309]">No SMS provider is connected. This keeps a record but does not send anything to the phone.</p>
           <Field label="Recipient name"><input value={smsToName} onChange={(e) => setSmsToName(e.target.value)} className={inputClass} /></Field>
           <Field label="Phone number"><input value={smsPhone} onChange={(e) => setSmsPhone(e.target.value)} className={inputClass} /></Field>
           <Field label="Category">
@@ -307,8 +304,8 @@ export const StudentsDomain: React.FC = () => {
           </Field>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setSmsOpen(false)}>Cancel</Button>
-            <Button variant={isOffline ? 'accent' : 'primary'} onClick={handleSendSms}>
-              {isOffline ? 'Queue offline' : 'Send SMS'}
+            <Button variant="primary" onClick={handleSendSms}>
+              Save message
             </Button>
           </div>
         </div>

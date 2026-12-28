@@ -53,7 +53,7 @@ export const UniformDomain: React.FC = () => {
                 addRecord('uniformItems', {
                   name: v.name, size: v.size, quantity: Number(v.quantity),
                   reorderLevel: Number(v.reorderLevel), priceKES: Number(v.priceKES),
-                }, 'Uniform', `${v.name} size ${v.size}`)
+                })
               }
             />
             <Button variant="primary" size="sm" onClick={() => setIssueOpen(true)}>Issue uniform</Button>

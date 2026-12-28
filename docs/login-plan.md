@@ -6,7 +6,7 @@ Phase 2 of [the backend plan](backend-plan.md). **Login is built**; the sections
 
 After this phase, people sign in as themselves and the server knows who they are and their role. The role switcher is gone.
 
-School data still lives in each browser's `localStorage`, so **parents must not be given accounts yet**. Anyone signed in on a browser can read everything stored in it with the developer tools, and a parent's own phone would show nothing. Parent privacy arrives with "Next: the parent portal" below.
+School data is in the database and the server limits what each role is sent. Finish "Before real use" below before giving real parents accounts.
 
 ## How sign-in works
 
@@ -85,7 +85,9 @@ Sign in and out; wrong password; rate limit; expired and revoked sessions; disab
 
 These need real PostgreSQL and Redis. Tests now run during an image build, which cannot reach them, so `scripts/app.ps1 -Test` changes to run them in a container beside a temporary database and Redis.
 
-## Next: the parent portal
+## The parent portal (built)
+
+Both parents share one account and password, and either one's phone number signs in. They sign up with their phone numbers and their children's admission numbers, and an Admin confirms each child. The plan it came from:
 
 The backend plan leaves the portal to phase 6. Bring a thin slice of it forward, straight after login:
 
@@ -94,7 +96,7 @@ The backend plan leaves the portal to phase 6. Bring a thin slice of it forward,
 3. Add the teacher's note.
 4. A parent portal route returns only the signed-in parent's children: today's attendance, fee balance and notes. The balance is entered by staff until finance moves over.
 
-Only then give parents accounts.
+Notes go from the parent to the class teacher only.
 
 ## Teacher lesson register
 

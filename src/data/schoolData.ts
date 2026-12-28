@@ -104,6 +104,8 @@ export interface Student {
   feeBalanceKES: number;
   termFeeKES: number;
   feePaidKES: number;
+  /** Owed from earlier terms, or below zero if overpaid. */
+  broughtForwardKES: number;
   kemis: KemisRecord;
 }
 
@@ -144,17 +146,16 @@ export interface SmsMessage {
   phone: string;
   message: string;
   category: 'Fees' | 'Attendance' | 'Transport' | 'General' | 'Exams';
-  sentAt: string; // ISO
+  createdAt: string; // ISO
   sentBy: string;
-  status: 'Delivered' | 'Queued offline' | 'Failed';
+  /** No SMS provider is connected yet, so messages are only written down. */
+  status: 'Not sent';
 }
 
 export interface SchoolNotice {
   id: string;
   titleEn: string;
-  titleSw: string;
   bodyEn: string;
-  bodySw: string;
   date: string; // YYYY-MM-DD
   audience: 'All Parents' | 'Upper Primary' | 'Lower Primary' | 'Transport';
 }
@@ -196,12 +197,10 @@ export interface RegisterSubmission {
 export interface FeeStructure {
   id: string;
   grade: GradeLevel;
-  term: string;
   tuitionKES: number;
   mealsKES: number;
   activityKES: number;
   booksLevyKES: number;
-  transportKES: number;
 }
 
 export interface FeeInvoice {
@@ -221,7 +220,6 @@ export interface FeeInvoice {
 export interface MpesaPayment {
   id: string;
   receiptCode: string; // e.g. TKJ4829P1L
-  paybill: string; // 408210
   accountNumber: string; // Admission number or mistaken text
   payerName: string;
   payerPhone: string;
@@ -229,7 +227,7 @@ export interface MpesaPayment {
   paidAt: string; // ISO
   matchedStudentId: string | null;
   status: 'Matched' | 'Unmatched';
-  method: 'M-Pesa Paybill' | 'M-Pesa STK Push' | 'Bank Transfer';
+  method: 'M-Pesa Paybill' | 'Bank Transfer' | 'Cash';
 }
 
 export interface ExpenseRecord {
@@ -240,6 +238,9 @@ export interface ExpenseRecord {
   amountKES: number;
   date: string; // YYYY-MM-DD
   requestedBy: string;
+  createdAt: string; // ISO
+  /** Set once an Admin has approved or rejected it. */
+  decided?: boolean;
   status: 'Approved' | 'Pending approval' | 'Rejected';
 }
 
@@ -252,8 +253,6 @@ export interface ApprovalItem {
   requestedBy: string;
   requestedAt: string; // ISO
   status: 'Pending' | 'Approved' | 'Rejected';
-  decisionNote?: string;
-  expenseId?: string;
 }
 
 // Teachers
@@ -318,18 +317,29 @@ export interface TransportRoute {
   assignedBusId: string;
 }
 
-export interface TripLog {
+export type RideStatus = 'Waiting' | 'On bus' | 'Dropped off' | 'Not riding';
+
+export interface TripPupil {
+  studentId: string;
+  studentName: string;
+  status: RideStatus;
+  boardedAt: string | null; // ISO
+  droppedAt: string | null; // ISO
+}
+
+export interface BusTrip {
   id: string;
   date: string; // YYYY-MM-DD
+  shift: 'Morning' | 'Evening';
   busId: string;
+  routeId: string;
   regNumber: string;
   routeName: string;
-  shift: 'Morning' | 'Evening';
-  departureTime: string;
-  arrivalTime: string;
-  studentsCarried: number;
   driverName: string;
   note: string;
+  startedAt: string; // ISO
+  endedAt: string | null; // ISO; null while the bus is on the road
+  pupils: TripPupil[];
 }
 
 // Kitchen
@@ -469,19 +479,90 @@ export interface LibraryLoan {
 }
 
 // Exams
+export type ExamKind = 'CAT' | 'Exam';
+
 export interface ExamEvent {
   id: string;
   name: string;
+  kind: ExamKind;
   subject: string;
   grade: GradeLevel;
+  /** Empty when the whole grade sits it. */
+  stream: StreamName | '';
+  term: string;
+  /** Pupils without a mark or an absence, once the paper has started. */
+  missing: number;
+  /** By the school's clock. */
+  started: boolean;
+  supervisorId: string;
+  supervisorName: string;
+  /** Set once the subject teacher has submitted the marks, which locks them. */
+  submittedAt: string | null;
+  submittedBy: string;
+  absentIds: string[];
+  year: number;
+  /** Whether parents have been given this exam's results for the class. */
+  published: boolean;
   date: string; // YYYY-MM-DD
   time: string; // EAT
   venue: string;
-  status: 'Scheduled' | 'Completed' | 'Marks Missing';
+  status: 'Scheduled' | 'Marks Missing' | 'Ready to submit' | 'Submitted';
+}
+
+/** One CAT or exam of one class, as published. */
+export interface Sitting {
+  name: string;
+  year: number;
+  term: string;
+  grade: number;
+  stream: string;
+}
+
+export interface ReportRemark {
+  studentId: string;
+  year: number;
+  term: string;
+  body: string;
+  writtenBy: string;
+}
+
+export interface TermAttendance {
+  studentId: string;
+  year: number;
+  term: string;
+  present: number;
+  late: number;
+  absent: number;
+}
+
+export interface CalendarEntry {
+  id: string;
+  kind: 'Term' | 'Holiday' | 'Exam week' | 'Event';
+  title: string;
+  starts: string; // YYYY-MM-DD
+  ends: string; // YYYY-MM-DD
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  subjects: string[];
+}
+
+export interface ExamTimetable {
+  name: string;
+  kind: ExamKind;
+  venue: string;
+  grades: number[];
+  papers: { date: string; time: string; subject: string }[];
 }
 
 export interface ExamMark {
   id: string;
+  examId: string;
+  examName: string;
+  kind: ExamKind;
+  date: string; // YYYY-MM-DD
   studentId: string;
   admissionNumber: string;
   studentName: string;
@@ -489,7 +570,21 @@ export interface ExamMark {
   stream: StreamName;
   term: string;
   subject: string;
-  score: number | null; // null = missing mark
+  score: number;
+}
+
+/** From a parent to the class teacher. Nobody else is sent it. */
+export interface ParentNote {
+  id: string;
+  studentId: string;
+  studentName: string;
+  guardianId: string;
+  guardianName: string;
+  teacherId: string;
+  teacherName: string;
+  body: string;
+  sentAt: string; // ISO
+  readAt: string | null;
 }
 
 // Audit
@@ -632,11 +727,12 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
     '/library',
     '/exams',
     '/parent',
+    '/calendar',
   ],
   Registrar: ['/registration', '/students'],
-  Teacher: ['/portal', '/register', '/exams'],
+  Teacher: ['/portal', '/register', '/exams', '/calendar'],
   Bursar: ['/finance'],
-  'Exams officer': ['/exams', '/registration'],
+  'Exams officer': ['/exams', '/registration', '/calendar'],
   'Transport officer': ['/transport'],
   'Kitchen manager': ['/kitchen'],
   'Sports master': ['/sports'],
@@ -660,135 +756,115 @@ export const ROLE_HOME: Record<UserRole, string> = {
 };
 
 // ============================================================================
-// 4. STARTING STATE (no sample records)
+// 4. WHAT THE SERVER SENDS
 // ============================================================================
 
-const CURRENT_YEAR = 2026;
-const CURRENT_TERM = 'Term 3';
-
-const STREAM_CONFIG: { grade: GradeLevel; stream: StreamName; capacity: number; room: string }[] = [
-  { grade: 1, stream: 'Blue', capacity: 15, room: 'Block A · 101' },
-  { grade: 1, stream: 'Yellow', capacity: 15, room: 'Block A · 102' },
-  { grade: 2, stream: 'Blue', capacity: 10, room: 'Block A · 201' },
-  { grade: 2, stream: 'Yellow', capacity: 10, room: 'Block A · 202' },
-  { grade: 3, stream: 'Blue', capacity: 15, room: 'Block B · 101' },
-  { grade: 3, stream: 'Yellow', capacity: 15, room: 'Block B · 102' },
-  { grade: 4, stream: 'Blue', capacity: 15, room: 'Block B · 201' },
-  { grade: 4, stream: 'Yellow', capacity: 15, room: 'Block B · 202' },
-  { grade: 5, stream: 'Blue', capacity: 15, room: 'Block C · 101' },
-  { grade: 5, stream: 'Yellow', capacity: 15, room: 'Block C · 102' },
-  { grade: 6, stream: 'Blue', capacity: 12, room: 'Block C · 201' },
-  { grade: 6, stream: 'Yellow', capacity: 12, room: 'Block C · 202' },
-];
-
-const GRADE_TERM_FEES: Record<GradeLevel, number> = {
-  1: 36000,
-  2: 36000,
-  3: 39000,
-  4: 42000,
-  5: 45000,
-  6: 48000,
-};
-
-function buildSeedState() {
-  // No sample records: only the class streams and fee amounts the app needs.
-  const streams: StreamConfig[] = STREAM_CONFIG.map((s) => ({
-    id: `g${s.grade}-${s.stream.toLowerCase()}`,
-    grade: s.grade,
-    stream: s.stream,
-    capacity: s.capacity,
-    classTeacherId: '',
-    classTeacherName: '',
-    room: s.room,
-  }));
-
-  const feeStructures: FeeStructure[] = ([1, 2, 3, 4, 5, 6] as GradeLevel[]).map((g) => ({
-    id: `fs-${g}`,
-    grade: g,
-    term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-    tuitionKES: 24000 + g * 2000,
-    mealsKES: 6500,
-    activityKES: 2500 + (g > 3 ? 1000 : 0),
-    booksLevyKES: 1000 + g * 1000,
-    transportKES: 10500,
-  }));
-
-  const nowISO = new Date().toISOString();
-  const lastSynced: Record<DomainKey, string> = {
-    registration: nowISO,
-    finance: nowISO,
-    teachers: nowISO,
-    transport: nowISO,
-    students: nowISO,
-    kitchen: nowISO,
-    sports: nowISO,
-    uniform: nowISO,
-    books: nowISO,
-    library: nowISO,
-    exams: nowISO,
-    parent: nowISO,
-    audit: nowISO,
-  };
-
-  return {
-    students: [] as Student[],
-    streams,
-    guardians: [] as Guardian[],
-    teachers: [] as Teacher[],
-    timetable: [] as TimetableSlot[],
-    classSubjects: [] as ClassSubject[],
-    leaveRequests: [] as LeaveRequest[],
-    buses: [] as Bus[],
-    routes: [] as TransportRoute[],
-    tripLogs: [] as TripLog[],
-    feeStructures,
-    invoices: [] as FeeInvoice[],
-    payments: [] as MpesaPayment[],
-    expenses: [] as ExpenseRecord[],
-    approvals: [] as ApprovalItem[],
-    smsLogs: [] as SmsMessage[],
-    notices: [] as SchoolNotice[],
-    weeklyMenu: [] as MenuDay[],
-    mealCounts: [] as MealCountLog[],
-    suppliers: [] as Supplier[],
-    kitchenStock: [] as KitchenStockItem[],
-    sportsTeams: [] as SportsTeam[],
-    sportsFixtures: [] as SportsFixture[],
-    sportsEquipment: [] as SportsEquipment[],
-    uniformItems: [] as UniformItem[],
-    uniformIssues: [] as UniformIssue[],
-    textbooks: [] as TextbookItem[],
-    textbookIssues: [] as TextbookIssue[],
-    libraryBooks: [] as LibraryBook[],
-    libraryLoans: [] as LibraryLoan[],
-    examEvents: [] as ExamEvent[],
-    examMarks: [] as ExamMark[],
-    registerSubmissions: [] as RegisterSubmission[],
-    auditLogs: [] as AuditLogEntry[],
-    lastSynced,
-    nextAdmSeq: 1,
-  };
+/** Everything the server sends. The browser keeps no records of its own. */
+interface ServerRecords {
+  feeStructures: FeeStructure[];
+  students: Student[];
+  streams: StreamConfig[];
+  guardians: Guardian[];
+  teachers: Teacher[];
+  timetable: TimetableSlot[];
+  classSubjects: ClassSubject[];
+  leaveRequests: LeaveRequest[];
+  registerSubmissions: RegisterSubmission[];
+  buses: Bus[];
+  routes: TransportRoute[];
+  trips: BusTrip[];
+  payments: MpesaPayment[];
+  expenses: ExpenseRecord[];
+  smsLogs: SmsMessage[];
+  notices: SchoolNotice[];
+  weeklyMenu: MenuDay[];
+  mealCounts: MealCountLog[];
+  suppliers: Supplier[];
+  kitchenStock: KitchenStockItem[];
+  sportsTeams: SportsTeam[];
+  sportsFixtures: SportsFixture[];
+  sportsEquipment: SportsEquipment[];
+  uniformItems: UniformItem[];
+  uniformIssues: UniformIssue[];
+  textbooks: TextbookItem[];
+  textbookIssues: TextbookIssue[];
+  libraryBooks: LibraryBook[];
+  libraryLoans: LibraryLoan[];
+  examEvents: ExamEvent[];
+  examMarks: ExamMark[];
+  reportRemarks: ReportRemark[];
+  termAttendance: TermAttendance[];
+  calendar: CalendarEntry[];
+  departments: Department[];
+  parentNotes: ParentNote[];
+  auditLogs: AuditLogEntry[];
 }
 
-export type SchoolState = ReturnType<typeof buildSeedState>;
+export interface SchoolState extends ServerRecords {
+  /** Worked out from each student's fees. */
+  invoices: FeeInvoice[];
+  /** Worked out from the expenses that needed an Admin. */
+  approvals: ApprovalItem[];
+}
+
+const WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+const INVOICE_DAYS = 21;
+
+/** What the screens show: the server's records and what follows from them. */
+function toState(data: ServerData, today: string): SchoolState {
+  return {
+    ...data,
+    weeklyMenu: [...data.weeklyMenu].sort((a, b) => WEEK.indexOf(a.day) - WEEK.indexOf(b.day)),
+    libraryLoans: data.libraryLoans.map((l) =>
+      l.status === 'Borrowed' && l.dueDate < today ? { ...l, status: 'Overdue' } : l,
+    ),
+    invoices: data.students
+      .filter((s) => s.status === 'Active')
+      .map((s) => {
+        const dueDate = addDaysISO(
+          data.termStarted && data.termStarted > s.dateAdmitted ? data.termStarted : s.dateAdmitted, INVOICE_DAYS,
+        );
+        return {
+          id: `inv-${s.id}`,
+          invoiceNumber: `INV-${s.admissionNumber.replace(/^MR-/, '')}`,
+          studentId: s.id,
+          admissionNumber: s.admissionNumber,
+          studentName: s.name,
+          grade: s.grade,
+          term: `${s.term} ${s.year}`,
+          totalKES: Math.max(0, s.termFeeKES + s.broughtForwardKES),
+          paidKES: s.feePaidKES,
+          dueDate,
+          status: s.feeBalanceKES === 0 ? 'Paid' : dueDate < today ? 'Overdue' : 'Partial',
+        };
+      }),
+    approvals: data.expenses
+      .filter((e) => e.decided || e.status === 'Pending approval')
+      .map((e) => ({
+        id: e.id,
+        type: 'Expense',
+        title: e.title,
+        detail: `Over KES 50,000 limit · ${e.vendor}`,
+        amountKES: e.amountKES,
+        requestedBy: e.requestedBy,
+        requestedAt: e.createdAt,
+        status: e.status === 'Pending approval' ? 'Pending' : e.status,
+      })),
+  };
+}
 
 // Nothing is saved in the browser. This removes the copy that earlier versions kept there.
 localStorage.removeItem('mlimani_ridge_sms_v2');
 
-// These are read from the database.
-const SERVER_KEYS = [
-  'students', 'guardians', 'teachers', 'timetable', 'streams', 'classSubjects', 'leaveRequests', 'registerSubmissions',
-] as const;
-
-type ServerRecords = Pick<SchoolState, (typeof SERVER_KEYS)[number]>;
-
 interface ServerData extends ServerRecords {
+  year: number;
+  term: string;
+  termStarted: string | null;
   today: string;
   /** The school's time of day when this was read, as HH:MM:SS. */
   time: string;
   teacherId: string | null;
   guardianId: string | null;
-  auditLogs: AuditLogEntry[];
 }
 
 export type Outcome = { ok: boolean; error?: string };
@@ -812,20 +888,37 @@ export interface AdmitStudentResult {
   error?: string;
 }
 
+/** Lists that take a new record as it is. The server adds dates, names and statuses. */
 export type RecordKey =
-  | 'teachers' | 'timetable' | 'guardians' | 'buses' | 'routes' | 'suppliers' | 'kitchenStock'
-  | 'sportsTeams' | 'sportsEquipment' | 'uniformItems' | 'textbooks' | 'libraryBooks' | 'examEvents' | 'notices';
+  | 'teachers' | 'timetable' | 'guardians' | 'buses' | 'routes' | 'suppliers' | 'kitchenStock' | 'smsLogs' | 'weeklyMenu'
+  | 'mealCounts' | 'expenses' | 'sportsTeams' | 'sportsFixtures' | 'sportsEquipment' | 'uniformItems' | 'textbooks'
+  | 'libraryBooks' | 'examEvents' | 'notices';
+
+const OWN_ROUTES: Partial<Record<RecordKey, string>> = {
+  teachers: '/api/teachers', timetable: '/api/timetable', guardians: '/api/guardians', examEvents: '/api/exams',
+};
+
+export interface NewPayment {
+  receiptCode: string;
+  accountNumber: string;
+  amountKES: number;
+  payerName: string;
+  payerPhone: string;
+  method: MpesaPayment['method'];
+}
 
 export interface SchoolContextValue {
   state: SchoolState;
   role: UserRole;
-  isOffline: boolean;
-  setIsOffline: (offline: boolean) => void;
-  pendingSyncCount: number;
-  syncDomain: (domain: DomainKey) => void;
-  syncAll: () => void;
+  /** Reads everything from the server again. */
+  reload: () => Promise<void>;
+  /** When the records were last read. */
+  loadedAt: string;
   /** The school's date, from the server. */
   today: string;
+  /** The current term, such as Term 3, and its year. */
+  term: string;
+  year: number;
   /** The school's time of day as HH:MM, counted on from the server's: the device's clock is never read. */
   schoolTime: string;
   /** The teacher record of the signed-in teacher, or empty. */
@@ -834,8 +927,8 @@ export interface SchoolContextValue {
   parentId: string;
   userName: string;
   canAccessClass: (grade: GradeLevel, stream: StreamName) => boolean;
-  addRecord: <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => Promise<string | void>;
-  saveMenuDay: (menu: MenuDay) => void;
+  addRecord: <K extends RecordKey>(key: K, record: Partial<SchoolState[K][number]>) => Promise<string | void>;
+  saveMenuDay: (menu: MenuDay) => Promise<string | void>;
   assignStudent: (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) => void;
   // Registration
   admitStudent: (payload: AdmitStudentPayload) => Promise<AdmitStudentResult>;
@@ -847,11 +940,13 @@ export interface SchoolContextValue {
   /** A reason is needed once the day of the register has passed. */
   changeRegister: (id: string, entries: RegisterEntry[], reason: string, note: string) => Promise<Outcome>;
   // Finance
+  setFee: (grade: GradeLevel, fee: Omit<FeeStructure, 'id' | 'grade'> & { applyNow: boolean }) => Promise<Outcome>;
+  startTerm: (next: { year: number; term: string }) => Promise<Outcome>;
   matchPayment: (paymentId: string, admissionNumber: string) => void;
-  sendStkPushMock: (admissionNumber: string, phone: string, amountKES: number) => MpesaPayment;
-  addExpense: (expense: Omit<ExpenseRecord, 'id' | 'status'>) => void;
+  recordPayment: (payment: NewPayment) => Promise<Outcome>;
+  addExpense: (expense: Pick<ExpenseRecord, 'title' | 'category' | 'vendor' | 'amountKES'>) => void;
   // Approvals
-  decideApproval: (approvalId: string, decision: 'Approved' | 'Rejected', note?: string) => void;
+  decideApproval: (approvalId: string, decision: 'Approved' | 'Rejected') => void;
   // Teachers
   /** An empty teacher leaves the class without one. */
   setClassTeacher: (streamId: string, teacherId: string) => Promise<Outcome>;
@@ -861,7 +956,9 @@ export interface SchoolContextValue {
   decideLeave: (leaveId: string, status: 'Approved' | 'Rejected') => void;
   requestLeave: (leave: Omit<LeaveRequest, 'id' | 'status'>) => void;
   // Transport
-  addTripLog: (trip: Omit<TripLog, 'id'>) => void;
+  startTrip: (busId: string, shift: BusTrip['shift']) => Promise<Outcome>;
+  markRide: (tripId: string, studentId: string, status: RideStatus) => void;
+  endTrip: (tripId: string, note: string) => Promise<Outcome>;
   updateBusExpiry: (busId: string, field: 'insuranceExpiry' | 'inspectionExpiry', date: string) => void;
   // Students & SMS
   sendSms: (recipientName: string, phone: string, message: string, category: SmsMessage['category']) => void;
@@ -881,68 +978,50 @@ export interface SchoolContextValue {
   borrowLibraryBook: (bookId: string, admissionNumber: string) => void;
   returnLibraryBook: (loanId: string) => void;
   // Exams
-  updateExamMark: (studentId: string, subject: string, score: number | null) => void;
+  /** No score clears the mark. */
+  updateExamMark: (examId: string, studentId: string, score: number | null) => void;
+  addExamTimetable: (timetable: ExamTimetable) => Promise<Outcome>;
+  /** An empty teacher leaves the paper without a supervisor. */
+  setSupervisor: (examId: string, teacherId: string) => Promise<Outcome>;
+  setAbsent: (examId: string, studentId: string, absent: boolean) => Promise<Outcome>;
+  submitMarks: (examId: string) => Promise<Outcome>;
+  reopenMarks: (examId: string) => Promise<Outcome>;
+  publishResults: (sitting: Sitting) => Promise<Outcome>;
+  withdrawResults: (sitting: Sitting) => Promise<Outcome>;
+  addDepartment: (name: string, subjects: string[]) => Promise<Outcome>;
+  removeDepartment: (id: string) => Promise<Outcome>;
+  addCalendarEntry: (entry: Omit<CalendarEntry, 'id'>) => Promise<Outcome>;
+  removeCalendarEntry: (id: string) => Promise<Outcome>;
+  /** The remark for the current term. */
+  saveRemark: (studentId: string, body: string) => Promise<Outcome>;
+  // Notes from parents
+  sendParentNote: (studentId: string, body: string) => Promise<Outcome>;
+  readParentNote: (noteId: string) => void;
   // Alerts helper
   getAlerts: () => AlertItem[];
 }
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
-// Name of the selected teacher or parent, so audit entries and SMS show who acted
-const sessionNames: Partial<Record<UserRole, string>> = {};
-const nameFor = (role: UserRole) => sessionNames[role] ?? role;
-
-function makeAudit(role: UserRole, domain: string, action: string, detail: string): AuditLogEntry {
-  return {
-    id: `au-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: new Date().toISOString(),
-    actor: nameFor(role),
-    role,
-    domain,
-    action,
-    detail,
-  };
-}
-
-function applyFee(prev: SchoolState, studentId: string, amountKES: number): SchoolState {
-  const student = prev.students.find((s) => s.id === studentId);
-  if (!student) return prev;
-  const paid = student.feePaidKES + amountKES;
-  const balance = Math.max(0, student.termFeeKES - paid);
-  return {
-    ...prev,
-    students: prev.students.map((s) =>
-      s.id === studentId ? { ...s, feePaidKES: paid, feeBalanceKES: balance } : s,
-    ),
-    invoices: prev.invoices.map((inv) =>
-      inv.studentId === studentId ? { ...inv, paidKES: paid, status: balance === 0 ? 'Paid' : 'Partial' } : inv,
-    ),
-  };
-}
-
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<SchoolState>(buildSeedState);
-
   const { account } = useAuth();
   const role = account.role;
-  const [isOffline, setIsOffline] = useState<boolean>(false);
 
   const [server, setServer] = useState<ServerData | null>(null);
+  const [loadedAt, setLoadedAt] = useState('');
   const readAt = useRef(0);
   const [loadError, setLoadError] = useState('');
 
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    const turn = ++latest.current;
     try {
       const data = await api<ServerData>('/api/school');
-      const records = Object.fromEntries(SERVER_KEYS.map((key) => [key, data[key]])) as ServerRecords;
-      const now = new Date().toISOString();
-      setState((prev) => ({
-        ...prev,
-        ...records,
-        lastSynced: { ...prev.lastSynced, registration: now, students: now, teachers: now, parent: now },
-      }));
+      // A slower, older answer must not replace a newer one.
+      if (turn !== latest.current) return;
       readAt.current = performance.now();
       setServer(data);
+      setLoadedAt(new Date().toISOString());
       setLoadError('');
     } catch (problem) {
       setLoadError(problem instanceof Error ? problem.message : String(problem));
@@ -976,10 +1055,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [send],
   );
 
-  const activeTeacher = state.teachers.find((t) => t.id === server?.teacherId);
+  const today = server?.today ?? getTodayISO();
+  const state = useMemo(() => (server ? toState(server, today) : null), [server, today]);
+
+  const activeTeacher = state?.teachers.find((t) => t.id === server?.teacherId);
   const activeTeacherId = activeTeacher?.id ?? '';
   const parentId = server?.guardianId ?? '';
-  const today = server?.today ?? getTodayISO();
 
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -995,88 +1076,44 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     .join(':');
 
   const userName = `${account.name} (${role})`;
-  sessionNames[role] = userName;
 
   // A teacher reaches the class they are in charge of and those they teach
   const canAccessClass = useCallback(
     (grade: GradeLevel, stream: StreamName) =>
       role !== 'Teacher' ||
       (activeTeacherId !== '' &&
+        state !== null &&
         (state.streams.some((s) => s.classTeacherId === activeTeacherId && s.grade === grade && s.stream === stream) ||
           [...state.classSubjects, ...state.timetable].some(
             (x) => x.teacherId === activeTeacherId && x.grade === grade && x.stream === stream,
           ))),
-    [role, activeTeacherId, state.streams, state.classSubjects, state.timetable],
-  );
-
-  // Loans past their due date show as overdue
-  const viewState = useMemo<SchoolState>(
-    () => ({
-      ...state,
-      libraryLoans: state.libraryLoans.map((l) =>
-        l.status === 'Borrowed' && l.dueDate < today ? { ...l, status: 'Overdue' } : l,
-      ),
-      auditLogs: [...(server?.auditLogs ?? []), ...state.auditLogs].sort((a, b) => b.timestamp.localeCompare(a.timestamp)),
-    }),
-    [state, today, server],
+    [role, activeTeacherId, state],
   );
 
   const addRecord = useCallback(
-    async <K extends RecordKey>(key: K, record: Omit<SchoolState[K][number], 'id'>, domain: string, label: string) => {
-      if (key === 'guardians' || key === 'teachers' || key === 'timetable') {
-        const res = await send(`/api/${key}`, 'POST', record);
-        return res.ok ? undefined : res.error;
-      }
-      const id = `${key}-${Date.now()}`;
-      setState((prev) => {
-        const next = {
-          ...prev,
-          [key]: [...(prev[key] as unknown[]), { ...record, id }],
-          auditLogs: [makeAudit(role, domain, 'Record Added', label), ...prev.auditLogs],
-        } as SchoolState;
-        // Keep both sides of a link in step
-        if (key === 'routes') {
-          const { assignedBusId } = record as unknown as TransportRoute;
-          next.buses = next.buses.map((b) => (b.id === assignedBusId ? { ...b, routeId: id } : b));
-        }
-        if (key === 'buses') {
-          const { routeId } = record as unknown as Bus;
-          next.routes = next.routes.map((r) => (r.id === routeId ? { ...r, assignedBusId: id } : r));
-        }
-        return next;
-      });
+    async <K extends RecordKey>(key: K, record: Partial<SchoolState[K][number]>) => {
+      const res = await send(OWN_ROUTES[key] ?? `/api/records/${key}`, 'POST', record);
+      return res.ok ? undefined : res.error;
     },
-    [role, send],
+    [send],
+  );
+  /** The one change a list allows. */
+  const change = useCallback(
+    (list: string, id: string, patch: object) => sendOrWarn(`/api/records/${list}/${id}`, 'PATCH', patch),
+    [sendOrWarn],
+  );
+  const issue = useCallback(
+    (list: string, id: string, body: object) => sendOrWarn(`/api/records/${list}/${id}/issue`, 'POST', body),
+    [sendOrWarn],
   );
 
-  const saveMenuDay = useCallback(
-    (menu: MenuDay) => {
-      const order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-      setState((prev) => ({
-        ...prev,
-        weeklyMenu: [...prev.weeklyMenu.filter((m) => m.day !== menu.day), menu].sort(
-          (a, b) => order.indexOf(a.day) - order.indexOf(b.day),
-        ),
-        auditLogs: [makeAudit(role, 'Kitchen', 'Menu Saved', menu.day), ...prev.auditLogs],
-      }));
-    },
-    [role],
-  );
+  const saveMenuDay = useCallback((menu: MenuDay) => addRecord('weeklyMenu', menu), [addRecord]);
 
   const assignStudent = useCallback(
     (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) =>
       sendOrWarn(`/api/students/${studentId}`, 'PATCH', patch),
     [sendOrWarn],
   );
-
-  const pendingSyncCount = state.smsLogs.filter((m) => m.status === 'Queued offline').length;
-
-  const syncDomain = useCallback((domain: DomainKey) => {
-    void reload();
-    setState((prev) => ({ ...prev, lastSynced: { ...prev.lastSynced, [domain]: new Date().toISOString() } }));
-  }, [reload]);
-
-  const syncAll = useCallback(() => void reload(), [reload]);
 
   const admitStudent = useCallback(
     async (payload: AdmitStudentPayload): Promise<AdmitStudentResult> => {
@@ -1085,27 +1122,6 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ...payload,
           forcedStream: payload.overrideOverflow ? payload.forcedStream : undefined,
         });
-        // Invoices are still kept in the browser until finance moves over.
-        const fee = GRADE_TERM_FEES[student.grade];
-        setState((prev) => ({
-          ...prev,
-          invoices: [
-            {
-              id: `inv-${student.id}`,
-              invoiceNumber: `INV-26-${student.admissionNumber.slice(-3)}`,
-              studentId: student.id,
-              admissionNumber: student.admissionNumber,
-              studentName: student.name,
-              grade: student.grade,
-              term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-              totalKES: fee,
-              paidKES: 0,
-              dueDate: addDaysISO(getTodayISO(), 21),
-              status: 'Partial',
-            },
-            ...prev.invoices,
-          ],
-        }));
         await reload();
         return { ok: true, student };
       } catch (problem) {
@@ -1117,10 +1133,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const changeStudent = useCallback(
     (admissionNumber: string, patch: object) => {
-      const student = state.students.find((s) => s.admissionNumber === admissionNumber);
+      const student = state?.students.find((s) => s.admissionNumber === admissionNumber);
       if (student) sendOrWarn(`/api/students/${student.id}`, 'PATCH', patch);
     },
-    [state.students, sendOrWarn],
+    [state, sendOrWarn],
   );
 
   const updateStudentStatus = useCallback(
@@ -1130,18 +1146,18 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const updateStreamCapacity = useCallback(
     (grade: GradeLevel, stream: StreamName, newCapacity: number) => {
-      const found = state.streams.find((s) => s.grade === grade && s.stream === stream);
+      const found = state?.streams.find((s) => s.grade === grade && s.stream === stream);
       if (found) sendOrWarn(`/api/streams/${found.id}`, 'PATCH', { capacity: Math.max(1, newCapacity) });
     },
-    [state.streams, sendOrWarn],
+    [state, sendOrWarn],
   );
 
   const updateKemisRecord = useCallback(
     (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => {
-      const student = state.students.find((s) => s.admissionNumber === admissionNumber);
+      const student = state?.students.find((s) => s.admissionNumber === admissionNumber);
       if (student) changeStudent(admissionNumber, { kemis: { ...student.kemis, ...patch } });
     },
-    [state.students, changeStudent],
+    [state, changeStudent],
   );
 
   const submitClassRegister = useCallback(
@@ -1161,124 +1177,25 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   // Finance
+  const setFee = useCallback<SchoolContextValue['setFee']>((grade, fee) => send(`/api/fees/${grade}`, 'PUT', fee), [send]);
+  const startTerm = useCallback<SchoolContextValue['startTerm']>((next) => send('/api/term', 'POST', next), [send]);
   const matchPayment = useCallback(
-    (paymentId: string, admissionNumber: string) => {
-      const paid = state.payments.find((p) => p.id === paymentId);
-      const owner = state.students.find((s) => s.admissionNumber === admissionNumber);
-      if (paid && owner) sendOrWarn(`/api/students/${owner.id}/payments`, 'POST', { amount: paid.amountKES });
-      setState((prev) => {
-        const payment = prev.payments.find((p) => p.id === paymentId);
-        const student = prev.students.find((s) => s.admissionNumber === admissionNumber);
-        if (!payment || !student) return prev;
-        return {
-          ...applyFee(prev, student.id, payment.amountKES),
-          payments: prev.payments.map((p) =>
-            p.id === paymentId
-              ? { ...p, matchedStudentId: student.id, accountNumber: student.admissionNumber, status: 'Matched' }
-              : p,
-          ),
-          auditLogs: [
-            makeAudit(role, 'Finance', 'Unmatched Payment Reconciled', `${payment.receiptCode} (${formatKES(payment.amountKES)}) matched to ${student.name} (${admissionNumber}).`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role, state.payments, state.students, sendOrWarn],
+    (paymentId: string, admissionNumber: string) =>
+      sendOrWarn(`/api/payments/${paymentId}`, 'PATCH', { admissionNumber }),
+    [sendOrWarn],
   );
 
-  const sendStkPushMock = useCallback(
-    (admissionNumber: string, phone: string, amountKES: number): MpesaPayment => {
-      const code = `UKR${Math.floor(1000 + Math.random() * 8999)}X${String.fromCharCode(65 + Math.floor(Math.random() * 25))}`;
-      const student = state.students.find((s) => s.admissionNumber === admissionNumber);
-      if (student) sendOrWarn(`/api/students/${student.id}/payments`, 'POST', { amount: amountKES });
-      const payment: MpesaPayment = {
-        id: `pay-${Date.now()}`,
-        receiptCode: code,
-        paybill: '408210',
-        accountNumber: admissionNumber,
-        payerName: student ? `GUARDIAN OF ${student.name.toUpperCase()}` : 'MPESA PAYER',
-        payerPhone: phone,
-        amountKES,
-        paidAt: new Date().toISOString(),
-        matchedStudentId: student?.id ?? null,
-        status: student ? 'Matched' : 'Unmatched',
-        method: 'M-Pesa STK Push',
-      };
-      setState((prev) => {
-        return {
-          ...(student ? applyFee(prev, student.id, amountKES) : prev),
-          payments: [payment, ...prev.payments],
-          auditLogs: [
-            makeAudit(role, 'Finance', 'STK Push Completed (Mock)', `${formatKES(amountKES)} from ${phone} for ${admissionNumber} (${code}).`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-      return payment;
-    },
-    [state.students, role, sendOrWarn],
-  );
+  const recordPayment = useCallback((payment: NewPayment) => send('/api/payments', 'POST', payment), [send]);
 
   const addExpense = useCallback(
-    (expense: Omit<ExpenseRecord, 'id' | 'status'>) => {
-      const needsApproval = expense.amountKES > 50000;
-      const newExp: ExpenseRecord = {
-        ...expense,
-        id: `exp-${Date.now()}`,
-        status: needsApproval ? 'Pending approval' : 'Approved',
-      };
-      setState((prev) => ({
-        ...prev,
-        expenses: [newExp, ...prev.expenses],
-        approvals: needsApproval
-          ? [
-              {
-                id: `apr-${Date.now()}`,
-                type: 'Expense',
-                expenseId: newExp.id,
-                title: expense.title,
-                detail: `Over KES 50,000 limit · ${expense.vendor}`,
-                amountKES: expense.amountKES,
-                requestedBy: expense.requestedBy,
-                requestedAt: new Date().toISOString(),
-                status: 'Pending',
-              },
-              ...prev.approvals,
-            ]
-          : prev.approvals,
-        auditLogs: [
-          makeAudit(role, 'Finance', 'Expense Recorded', `${expense.title} · ${formatKES(expense.amountKES)} (${newExp.status}).`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (expense: Pick<ExpenseRecord, 'title' | 'category' | 'vendor' | 'amountKES'>) =>
+      sendOrWarn('/api/records/expenses', 'POST', expense),
+    [sendOrWarn],
   );
 
   const decideApproval = useCallback(
-    (approvalId: string, decision: 'Approved' | 'Rejected', note?: string) => {
-      setState((prev) => {
-        const item = prev.approvals.find((a) => a.id === approvalId);
-        if (!item) return prev;
-        return {
-          ...prev,
-          approvals: prev.approvals.map((a) =>
-            a.id === approvalId ? { ...a, status: decision, decisionNote: note } : a,
-          ),
-          expenses: prev.expenses.map((e) =>
-            (item.expenseId ? e.id === item.expenseId : e.title === item.title) && e.status === 'Pending approval'
-              ? { ...e, status: decision === 'Approved' ? 'Approved' : 'Rejected' }
-              : e,
-          ),
-          auditLogs: [
-            makeAudit(role, 'Approvals', `${item.type} ${decision}`, `${item.title} (${formatKES(item.amountKES)}).`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (approvalId: string, decision: 'Approved' | 'Rejected') => change('expenses', approvalId, { decision }),
+    [change],
   );
 
   // Teachers
@@ -1310,349 +1227,128 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   // Transport
-  const addTripLog = useCallback(
-    (trip: Omit<TripLog, 'id'>) => {
-      setState((prev) => ({
-        ...prev,
-        tripLogs: [{ ...trip, id: `tr-${Date.now()}` }, ...prev.tripLogs],
-        auditLogs: [
-          makeAudit(role, 'Transport', 'Trip Logged', `${trip.regNumber} · ${trip.routeName} (${trip.shift}).`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+  const startTrip = useCallback(
+    (busId: string, shift: BusTrip['shift']) => send('/api/trips', 'POST', { busId, shift }),
+    [send],
   );
-
+  const markRide = useCallback(
+    (tripId: string, studentId: string, status: RideStatus) =>
+      sendOrWarn(`/api/trips/${tripId}/pupils/${studentId}`, 'PUT', { status }),
+    [sendOrWarn],
+  );
+  const endTrip = useCallback(
+    (tripId: string, note: string) => send(`/api/trips/${tripId}/end`, 'POST', { note }),
+    [send],
+  );
   const updateBusExpiry = useCallback(
-    (busId: string, field: 'insuranceExpiry' | 'inspectionExpiry', date: string) => {
-      setState((prev) => ({
-        ...prev,
-        buses: prev.buses.map((b) => (b.id === busId ? { ...b, [field]: date } : b)),
-        auditLogs: [
-          makeAudit(role, 'Transport', 'Compliance Date Updated', `${busId} ${field === 'insuranceExpiry' ? 'insurance' : 'inspection'} renewed to ${formatDateDDMMYYYY(date)}.`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (busId: string, field: 'insuranceExpiry' | 'inspectionExpiry', date: string) => change('buses', busId, { field, date }),
+    [change],
   );
 
   // SMS
   const sendSms = useCallback(
-    (recipientName: string, phone: string, message: string, category: SmsMessage['category']) => {
-      const status: SmsMessage['status'] = isOffline ? 'Queued offline' : 'Delivered';
-      setState((prev) => ({
-        ...prev,
-        smsLogs: [
-          {
-            id: `sms-${Date.now()}`,
-            recipientName,
-            phone,
-            message,
-            category,
-            sentAt: new Date().toISOString(),
-            sentBy: nameFor(role),
-            status,
-          },
-          ...prev.smsLogs,
-        ],
-        auditLogs: [
-          makeAudit(role, 'Students & Parents', isOffline ? 'SMS Queued Offline' : 'SMS Sent', `${recipientName} (${category}).`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [isOffline, role],
+    (recipientName: string, phone: string, message: string, category: SmsMessage['category']) =>
+      sendOrWarn('/api/records/smsLogs', 'POST', { recipientName, phone, message, category }),
+    [sendOrWarn],
   );
 
   // Kitchen
   const logMealCount = useCallback(
-    (planned: number, served: number, staff: number, note: string) => {
-      setState((prev) => ({
-        ...prev,
-        mealCounts: [
-          { id: `mc-${Date.now()}`, date: getTodayISO(), plannedCount: planned, servedCount: served, staffCount: staff, note },
-          ...prev.mealCounts,
-        ],
-        auditLogs: [
-          makeAudit(role, 'Kitchen', 'Daily Meal Count Logged', `${served}/${planned} students, ${staff} staff.`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (plannedCount: number, servedCount: number, staffCount: number, note: string) =>
+      sendOrWarn('/api/records/mealCounts', 'POST', { plannedCount, servedCount, staffCount, note }),
+    [sendOrWarn],
   );
-
   const adjustKitchenStock = useCallback(
-    (itemId: string, delta: number) => {
-      setState((prev) => {
-        const item = prev.kitchenStock.find((k) => k.id === itemId);
-        if (!item) return prev;
-        return {
-          ...prev,
-          kitchenStock: prev.kitchenStock.map((k) =>
-            k.id === itemId
-              ? { ...k, quantity: Math.max(0, k.quantity + delta), lastRestocked: delta > 0 ? getTodayISO() : k.lastRestocked }
-              : k,
-          ),
-          auditLogs: [
-            makeAudit(role, 'Kitchen', 'Kitchen Stock Updated', `${item.name} ${delta > 0 ? `+${delta}` : delta} ${item.unit}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (itemId: string, delta: number) => change('kitchenStock', itemId, { add: delta }),
+    [change],
   );
 
   // Sports
   const recordFixtureResult = useCallback(
-    (fixtureId: string, result: string) => {
-      setState((prev) => ({
-        ...prev,
-        sportsFixtures: prev.sportsFixtures.map((f) =>
-          f.id === fixtureId ? { ...f, status: 'Completed', result } : f,
-        ),
-        auditLogs: [
-          makeAudit(role, 'Sports', 'Fixture Result Recorded', `${fixtureId}: ${result}.`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (fixtureId: string, result: string) => change('sportsFixtures', fixtureId, { result }),
+    [change],
   );
-
   const addFixture = useCallback(
-    (fixture: Omit<SportsFixture, 'id' | 'status'>) => {
-      setState((prev) => ({
-        ...prev,
-        sportsFixtures: [{ ...fixture, id: `fx-${Date.now()}`, status: 'Upcoming' }, ...prev.sportsFixtures],
-        auditLogs: [
-          makeAudit(role, 'Sports', 'Fixture Added', `${fixture.teamName} vs ${fixture.opponent} on ${formatDateDDMMYYYY(fixture.date)}.`),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [role],
+    (fixture: Omit<SportsFixture, 'id' | 'status'>) => sendOrWarn('/api/records/sportsFixtures', 'POST', fixture),
+    [sendOrWarn],
   );
 
   // Uniform
   const issueUniform = useCallback(
-    (itemId: string, admissionNumber: string, qty: number, paymentStatus: UniformIssue['paymentStatus']) => {
-      setState((prev) => {
-        const item = prev.uniformItems.find((u) => u.id === itemId);
-        const stu = prev.students.find((s) => s.admissionNumber === admissionNumber);
-        if (!item || !stu || item.quantity < qty) return prev;
-        return {
-          ...prev,
-          uniformItems: prev.uniformItems.map((u) => (u.id === itemId ? { ...u, quantity: u.quantity - qty } : u)),
-          uniformIssues: [
-            {
-              id: `ui-${Date.now()}`,
-              date: getTodayISO(),
-              studentName: stu.name,
-              admissionNumber: stu.admissionNumber,
-              itemName: item.name,
-              size: item.size,
-              qty,
-              totalKES: item.priceKES * qty,
-              paymentStatus,
-            },
-            ...prev.uniformIssues,
-          ],
-          auditLogs: [
-            makeAudit(role, 'Uniform', 'Uniform Issued', `${qty}× ${item.name} (Size ${item.size}) to ${stu.name}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (itemId: string, admissionNumber: string, qty: number, paymentStatus: UniformIssue['paymentStatus']) =>
+      issue('uniformItems', itemId, { admissionNumber, qty, paymentStatus }),
+    [issue],
   );
-
   const restockUniform = useCallback(
-    (itemId: string, qty: number) => {
-      setState((prev) => {
-        const item = prev.uniformItems.find((u) => u.id === itemId);
-        if (!item) return prev;
-        return {
-          ...prev,
-          uniformItems: prev.uniformItems.map((u) => (u.id === itemId ? { ...u, quantity: u.quantity + qty } : u)),
-          auditLogs: [
-            makeAudit(role, 'Uniform', 'Uniform Restocked', `+${qty} ${item.name} (Size ${item.size}).`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (itemId: string, qty: number) => change('uniformItems', itemId, { add: qty }),
+    [change],
   );
 
-  // Books
+  // Books and library
   const issueTextbook = useCallback(
-    (bookId: string, admissionNumber: string) => {
-      setState((prev) => {
-        const bk = prev.textbooks.find((b) => b.id === bookId);
-        const stu = prev.students.find((s) => s.admissionNumber === admissionNumber);
-        if (!bk || !stu || bk.issuedCopies >= bk.totalCopies) return prev;
-        return {
-          ...prev,
-          textbooks: prev.textbooks.map((b) => (b.id === bookId ? { ...b, issuedCopies: b.issuedCopies + 1 } : b)),
-          textbookIssues: [
-            {
-              id: `tbi-${Date.now()}`,
-              date: getTodayISO(),
-              studentName: stu.name,
-              admissionNumber: stu.admissionNumber,
-              bookTitle: bk.title,
-              grade: bk.grade,
-              status: 'Issued',
-            },
-            ...prev.textbookIssues,
-          ],
-          auditLogs: [
-            makeAudit(role, 'Books', 'Textbook Issued', `${bk.title} issued to ${stu.name}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (bookId: string, admissionNumber: string) => issue('textbooks', bookId, { admissionNumber }),
+    [issue],
   );
-
-  const returnTextbook = useCallback(
-    (issueId: string) => {
-      setState((prev) => {
-        const issue = prev.textbookIssues.find((i) => i.id === issueId);
-        if (!issue || issue.status === 'Returned') return prev;
-        return {
-          ...prev,
-          textbookIssues: prev.textbookIssues.map((i) =>
-            i.id === issueId ? { ...i, status: 'Returned', returnDate: getTodayISO() } : i,
-          ),
-          textbooks: prev.textbooks.map((b) =>
-            b.title === issue.bookTitle ? { ...b, issuedCopies: Math.max(0, b.issuedCopies - 1) } : b,
-          ),
-          auditLogs: [
-            makeAudit(role, 'Books', 'Textbook Returned', `${issue.bookTitle} returned by ${issue.studentName}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
-  );
-
-  // Library
+  const returnTextbook = useCallback((issueId: string) => change('textbookIssues', issueId, {}), [change]);
   const borrowLibraryBook = useCallback(
-    (bookId: string, admissionNumber: string) => {
-      setState((prev) => {
-        const bk = prev.libraryBooks.find((b) => b.id === bookId);
-        const stu = prev.students.find((s) => s.admissionNumber === admissionNumber);
-        if (!bk || !stu || bk.availableCopies <= 0) return prev;
-        return {
-          ...prev,
-          libraryBooks: prev.libraryBooks.map((b) =>
-            b.id === bookId ? { ...b, availableCopies: b.availableCopies - 1 } : b,
-          ),
-          libraryLoans: [
-            {
-              id: `ln-${Date.now()}`,
-              bookId,
-              bookTitle: bk.title,
-              studentName: stu.name,
-              admissionNumber: stu.admissionNumber,
-              borrowedDate: getTodayISO(),
-              dueDate: addDaysISO(getTodayISO(), 14),
-              status: 'Borrowed',
-            },
-            ...prev.libraryLoans,
-          ],
-          auditLogs: [
-            makeAudit(role, 'Library', 'Book Borrowed', `${bk.title} loaned to ${stu.name}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
+    (bookId: string, admissionNumber: string) => issue('libraryBooks', bookId, { admissionNumber }),
+    [issue],
   );
-
-  const returnLibraryBook = useCallback(
-    (loanId: string) => {
-      setState((prev) => {
-        const loan = prev.libraryLoans.find((l) => l.id === loanId);
-        if (!loan || loan.status === 'Returned') return prev;
-        return {
-          ...prev,
-          libraryLoans: prev.libraryLoans.map((l) =>
-            l.id === loanId ? { ...l, status: 'Returned', returnedDate: getTodayISO() } : l,
-          ),
-          libraryBooks: prev.libraryBooks.map((b) =>
-            b.id === loan.bookId ? { ...b, availableCopies: b.availableCopies + 1 } : b,
-          ),
-          auditLogs: [
-            makeAudit(role, 'Library', 'Book Returned', `${loan.bookTitle} returned by ${loan.studentName}.`),
-            ...prev.auditLogs,
-          ],
-        };
-      });
-    },
-    [role],
-  );
+  const returnLibraryBook = useCallback((loanId: string) => change('libraryLoans', loanId, {}), [change]);
 
   // Exams
   const updateExamMark = useCallback(
-    (studentId: string, subject: string, score: number | null) => {
-      const pupil = state.students.find((s) => s.id === studentId);
-      if (!pupil || !canAccessClass(pupil.grade, pupil.stream)) return;
-      setState((prev) => {
-        const existing = prev.examMarks.find((m) => m.studentId === studentId && m.subject === subject);
-        if (existing) {
-          return {
-            ...prev,
-            examMarks: prev.examMarks.map((m) =>
-              m.id === existing.id ? { ...m, score } : m,
-            ),
-            auditLogs: [
-              makeAudit(role, 'Exams', 'Mark Entered', `${existing.studentName} · ${subject}: ${score === null ? 'Cleared' : score}.`),
-              ...prev.auditLogs,
-            ],
-          };
-        }
-        const stu = prev.students.find((s) => s.id === studentId);
-        if (!stu) return prev;
-        return {
-          ...prev,
-          auditLogs: [
-            makeAudit(role, 'Exams', 'Mark Entered', `${stu.name} · ${subject}: ${score === null ? 'Cleared' : score}.`),
-            ...prev.auditLogs,
-          ],
-          examMarks: [
-            ...prev.examMarks,
-            {
-              id: `mk-${studentId}-${subject}`,
-              studentId,
-              admissionNumber: stu.admissionNumber,
-              studentName: stu.name,
-              grade: stu.grade,
-              stream: stu.stream,
-              term: `${CURRENT_TERM} ${CURRENT_YEAR}`,
-              subject,
-              score,
-            },
-          ],
-        };
-      });
-    },
-    [role, state.students, canAccessClass],
+    (examId: string, studentId: string, score: number | null) =>
+      sendOrWarn(`/api/exams/${examId}/marks`, 'PUT', { studentId, score }),
+    [sendOrWarn],
+  );
+
+  const addExamTimetable = useCallback(
+    (timetable: ExamTimetable) => send('/api/exam-timetable', 'POST', timetable),
+    [send],
+  );
+  const setSupervisor = useCallback(
+    (examId: string, teacherId: string) => send(`/api/exams/${examId}/supervisor`, 'PUT', { teacherId }),
+    [send],
+  );
+  const setAbsent = useCallback(
+    (examId: string, studentId: string, absent: boolean) => send(`/api/exams/${examId}/absences/${studentId}`, 'PUT', { absent }),
+    [send],
+  );
+  const submitMarks = useCallback((examId: string) => send(`/api/exams/${examId}/submit`, 'POST', {}), [send]);
+  const reopenMarks = useCallback((examId: string) => send(`/api/exams/${examId}/reopen`, 'POST', {}), [send]);
+
+  const publishResults = useCallback((sitting: Sitting) => send('/api/results/publish', 'POST', sitting), [send]);
+  const withdrawResults = useCallback((sitting: Sitting) => send('/api/results/withdraw', 'POST', sitting), [send]);
+  const saveRemark = useCallback(
+    (studentId: string, body: string) =>
+      send(`/api/results/remarks/${studentId}`, 'PUT', { year: server?.year, term: server?.term, body }),
+    [send, server?.year, server?.term],
+  );
+
+  const addCalendarEntry = useCallback((entry: Omit<CalendarEntry, 'id'>) => send('/api/calendar', 'POST', entry), [send]);
+  const removeCalendarEntry = useCallback((id: string) => send(`/api/calendar/${id}`, 'DELETE', {}), [send]);
+
+  const addDepartment = useCallback(
+    (name: string, subjects: string[]) => send('/api/departments', 'POST', { name, subjects }),
+    [send],
+  );
+  const removeDepartment = useCallback((id: string) => send(`/api/departments/${id}`, 'DELETE', {}), [send]);
+
+  // Notes from parents
+  const sendParentNote = useCallback(
+    (studentId: string, body: string) => send('/api/parent-notes', 'POST', { studentId, body }),
+    [send],
+  );
+  const readParentNote = useCallback(
+    (noteId: string) => sendOrWarn(`/api/parent-notes/${noteId}/read`, 'POST', {}),
+    [sendOrWarn],
   );
 
   // Alerts sorted by urgency
   const getAlerts = useCallback((): AlertItem[] => {
     const list: AlertItem[] = [];
-    const state = viewState;
+    if (!state) return list;
 
     // 0. Classes nobody is in charge of
     const unled = state.streams.filter((s) => !s.classTeacherId);
@@ -1734,13 +1430,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
 
     // 5. Missing exam marks
-    const missingMarks = state.examMarks.filter((m) => m.score === null);
-    if (missingMarks.length > 0) {
+    const missingMarks = state.examEvents.reduce((sum, e) => sum + e.missing, 0);
+    if (missingMarks > 0) {
       list.push({
         id: 'al-exams',
         urgency: 'medium',
         domain: 'exams',
-        title: `${missingMarks.length} missing exam marks`,
+        title: `${missingMarks} missing exam marks`,
         detail: 'Scores pending submission',
         route: '/exams',
       });
@@ -1774,10 +1470,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const rank = { high: 0, medium: 1, low: 2 };
     return list.sort((a, b) => rank[a.urgency] - rank[b.urgency]);
-  }, [viewState]);
+  }, [state]);
 
   // Screens wait for the database, so they never show an empty school by mistake.
-  if (!server) {
+  if (!state) {
     return React.createElement(
       'div',
       { className: 'min-h-screen flex flex-col items-center justify-center gap-3 p-4 text-sm text-slate-600' },
@@ -1791,13 +1487,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     SchoolContext.Provider,
     {
       value: {
-        state: viewState,
+        state,
         role,
-        isOffline,
-        setIsOffline,
-        pendingSyncCount,
-        syncDomain,
-        syncAll,
+        reload,
+        loadedAt,
         today,
         schoolTime,
         activeTeacherId,
@@ -1813,8 +1506,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateKemisRecord,
         submitClassRegister,
         changeRegister,
+        term: server?.term ?? '',
+        year: server?.year ?? 0,
+        setFee,
+        startTerm,
         matchPayment,
-        sendStkPushMock,
+        recordPayment,
         addExpense,
         decideApproval,
         setClassTeacher,
@@ -1822,7 +1519,9 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateTeacherAttendance,
         decideLeave,
         requestLeave,
-        addTripLog,
+        startTrip,
+        markRide,
+        endTrip,
         updateBusExpiry,
         sendSms,
         logMealCount,
@@ -1836,6 +1535,20 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         borrowLibraryBook,
         returnLibraryBook,
         updateExamMark,
+        addExamTimetable,
+        setSupervisor,
+        setAbsent,
+        submitMarks,
+        reopenMarks,
+        publishResults,
+        withdrawResults,
+        saveRemark,
+        addDepartment,
+        removeDepartment,
+        addCalendarEntry,
+        removeCalendarEntry,
+        sendParentNote,
+        readParentNote,
         getAlerts,
       },
     },

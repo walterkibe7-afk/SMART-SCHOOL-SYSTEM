@@ -1,15 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import React, { useState } from 'react';
 import {
+  ExamKind,
   GradingSystem,
   formatDateDDMMYYYY,
-  scoreTo844,
-  scoreToCBC,
-  scoreToCBCShort,
   useSchool,
 } from '../../data/schoolData';
+import { ExamDay } from './ExamDay';
+import { PaperSheet } from './PaperSheet';
+import { TimetableForm } from './TimetableForm';
+import { ClassResults } from './ClassResults';
+import { ReportCard } from './ReportCard';
 import {
-  Button,
   PageHeader,
   SegmentedTabs,
   StatCard,
@@ -17,16 +18,17 @@ import {
 } from '../../components/ui';
 import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
-type Tab = 'marks' | 'calendar' | 'report';
+type Tab = 'day' | 'marks' | 'calendar' | 'results' | 'report';
 
 // Used until subject teachers are assigned on the Teachers screen
 const SUBJECTS = ['Mathematics', 'English', 'Kiswahili', 'Science & Tech', 'Social Studies'];
 
 export const ExamsDomain: React.FC = () => {
-  const { state, role, activeTeacherId, canAccessClass, addRecord, updateExamMark } = useSchool();
-  const [tab, setTab] = useState<Tab>('marks');
+  const { state, role, today, activeTeacherId, canAccessClass, addRecord } = useSchool();
+  const [tab, setTab] = useState<Tab>('day');
   const [system, setSystem] = useState<GradingSystem>('CBC');
   const [selectedSubject, setSelectedSubject] = useState('');
+  const [selectedExam, setSelectedExam] = useState('');
   const [selectedClass, setSelectedClass] = useState('');
   const [reportStudentId, setReportStudentId] = useState('');
 
@@ -35,73 +37,69 @@ export const ExamsDomain: React.FC = () => {
   const classKey = classKeys.includes(selectedClass) ? selectedClass : classKeys[0] ?? '';
   const pupils = state.students.filter((s) => s.status === 'Active' && canAccessClass(s.grade, s.stream));
 
-  // The subjects taught in the class, plus any that already have marks
+  // The subjects taught in the class, plus any that already have an exam
+  const examsHere = state.examEvents.filter((e) => String(e.grade) === classKey.split('-')[0] && (!e.stream || `${e.grade}-${e.stream}` === classKey));
   const taught = state.classSubjects.filter((x) => `${x.grade}-${x.stream}` === classKey);
-  const inClass = new Set(pupils.filter((s) => `${s.grade}-${s.stream}` === classKey).map((s) => s.id));
   const leadsClass = classes.some((c) => `${c.grade}-${c.stream}` === classKey && c.classTeacherId === activeTeacherId);
   const names = [
     ...taught.map((x) => x.subject),
-    ...(role !== 'Teacher' || leadsClass
-      ? state.examMarks.filter((m) => inClass.has(m.studentId)).map((m) => m.subject)
-      : []),
+    ...(role !== 'Teacher' || leadsClass ? examsHere.map((e) => e.subject) : []),
   ];
   const subjects = names.length > 0 || role === 'Teacher' ? [...new Set(names)] : SUBJECTS;
   const subject = subjects.includes(selectedSubject) ? selectedSubject : subjects[0] ?? '';
   const subjectTeacher = taught.find((x) => x.subject === subject);
-  // A teacher enters marks only for what they teach; a class teacher can look at the rest
-  const canEnter = role !== 'Teacher' || subjectTeacher?.teacherId === activeTeacherId;
   const allSubjects = [...new Set(state.classSubjects.map((x) => x.subject))].sort();
+  const mine = state.classSubjects.filter((x) => x.teacherId === activeTeacherId);
 
-  // One row per pupil in the class, whether or not a mark has been entered yet
-  const classMarks = pupils
-    .filter((s) => `${s.grade}-${s.stream}` === classKey)
-    .map((s) => ({
-      id: s.id,
-      studentId: s.id,
-      admissionNumber: s.admissionNumber,
-      studentName: s.name,
-      subject,
-      score: state.examMarks.find((m) => m.studentId === s.id && m.subject === subject)?.score ?? null,
-    }));
-  const missingCount = classMarks.filter((m) => m.score === null).length;
+  // Marks belong to one CAT or exam, and can be entered from its day on
+  const sittings = examsHere.filter((e) => e.subject.toLowerCase() === subject.toLowerCase() && e.date <= today);
+  const exam = sittings.find((e) => e.id === selectedExam) ?? sittings[0];
 
-  const reportStudent = pupils.find((s) => s.id === reportStudentId) ?? pupils[0];
-  const reportClass = state.streams.find((s) => s.grade === reportStudent?.grade && s.stream === reportStudent?.stream);
-  const reportMarks = useMemo(
-    () => state.examMarks.filter((m) => m.studentId === reportStudent?.id),
-    [state.examMarks, reportStudent?.id],
-  );
-  const validScores = reportMarks.filter((m) => m.score !== null).map((m) => m.score as number);
-  const reportAvg = validScores.length > 0 ? Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length) : null;
+  const missingCount = state.examEvents
+    .filter((e) => role !== 'Teacher' || mine.some((x) => x.grade === e.grade && x.stream === e.stream && x.subject.toLowerCase() === e.subject.toLowerCase()))
+    .reduce((sum, e) => sum + e.missing, 0);
+
+  // Results and report cards belong to the exams office, and to each class teacher for their own class.
+  const resultClasses = classes
+    .filter((c) => role !== 'Teacher' || c.classTeacherId === activeTeacherId)
+    .map((c) => `${c.grade}-${c.stream}`);
+  const reportPupils = pupils.filter((s) => resultClasses.includes(`${s.grade}-${s.stream}`));
+  const reportStudent = reportPupils.find((s) => s.id === reportStudentId) ?? reportPupils[0];
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Exams"
-        subtitle="Assessment calendar, marks entry, CBC / 8-4-4 switch, and report card preview"
+        subtitle="CATs and exams, marks entry, CBC / 8-4-4 switch, and report card preview"
         domain="exams"
         action={
           <>
-          {role !== 'Teacher' && (
-            <RecordForm
-              button="Schedule exam"
-              title="Schedule exam"
-              fields={[
-                { name: 'name', label: 'Exam name' },
-                { name: 'subject', label: 'Subject', type: 'select', options: toOptions(allSubjects.length > 0 ? allSubjects : SUBJECTS) },
-                { name: 'grade', label: 'Grade', type: 'select', options: toOptions([1, 2, 3, 4, 5, 6]) },
-                { name: 'date', label: 'Date', type: 'date' },
-                { name: 'time', label: 'Time', type: 'time' },
-                { name: 'venue', label: 'Venue', optional: true },
-              ]}
-              onSave={(v) =>
-                addRecord('examEvents', {
-                  name: v.name, subject: v.subject, grade: Number(v.grade) as 1, date: v.date,
-                  time: v.time, venue: v.venue, status: 'Scheduled',
-                }, 'Exams', v.name)
-              }
-            />
-          )}
+          {(role === 'Admin' || role === 'Exams officer') && <TimetableForm subjects={allSubjects.length > 0 ? allSubjects : SUBJECTS} />}
+          <RecordForm
+            button="Add CAT or exam"
+            title="Add a CAT or exam"
+            fields={[
+              { name: 'kind', label: 'Type', type: 'select', options: toOptions(['CAT', 'Exam']) },
+              { name: 'name', label: 'Name, such as CAT 1 or End of term' },
+              ...(role === 'Teacher'
+                ? [{ name: 'taught', label: 'Class and subject', type: 'select' as const, options: mine.map((x) => ({ value: `${x.grade}|${x.stream}|${x.subject}`, label: `Grade ${x.grade} ${x.stream}, ${x.subject}` })) }]
+                : [
+                    { name: 'subject', label: 'Subject', type: 'select' as const, options: toOptions(allSubjects.length > 0 ? allSubjects : SUBJECTS) },
+                    { name: 'grade', label: 'Grade', type: 'select' as const, options: toOptions([1, 2, 3, 4, 5, 6]) },
+                    { name: 'stream', label: 'Stream (both if left empty)', type: 'select' as const, optional: true, options: toOptions(['Blue', 'Yellow']) },
+                  ]),
+              { name: 'date', label: 'Date', type: 'date' },
+              { name: 'time', label: 'Time', type: 'time' },
+              { name: 'venue', label: 'Venue', optional: true },
+            ]}
+            onSave={(v) => {
+              const [grade, stream, name] = v.taught ? v.taught.split('|') : [v.grade, v.stream, v.subject];
+              return addRecord('examEvents', {
+                name: v.name, kind: v.kind as ExamKind, subject: name, grade: Number(grade) as 1, stream: stream as 'Blue',
+                date: v.date, time: v.time, venue: v.venue,
+              });
+            }}
+          />
           <div className="inline-flex items-center p-1 bg-slate-200/80 rounded-lg">
             {(['CBC', '844'] as GradingSystem[]).map((sys) => (
               <button
@@ -121,20 +119,23 @@ export const ExamsDomain: React.FC = () => {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Scheduled exams" value={String(state.examEvents.length)} />
+        <StatCard label="CATs and exams" value={String(state.examEvents.length)} />
         <StatCard label="Missing marks" value={String(missingCount)} severity={missingCount > 0 ? 'amber' : 'green'} />
         <StatCard label="Active scale" value={system === 'CBC' ? 'CBC' : '8-4-4'} sublabel={system === 'CBC' ? 'EE / ME / AE / BE' : 'Grades A to E'} />
       </div>
 
       <SegmentedTabs
         tabs={[
+          { id: 'day', label: 'Exam day' },
           { id: 'marks', label: 'Marks Entry', count: missingCount },
           { id: 'calendar', label: 'Calendar', count: state.examEvents.length },
-          { id: 'report', label: 'Report Card Preview' },
+          ...(resultClasses.length > 0 ? [{ id: 'results', label: 'Results' }, { id: 'report', label: 'Report Card Preview' }] : []),
         ]}
         active={tab}
         onChange={(id) => setTab(id as Tab)}
       />
+
+      {tab === 'day' && <ExamDay emptyText="No papers today, and no marks waiting." />}
 
       {tab === 'marks' && (
         <div className="space-y-4">
@@ -156,74 +157,26 @@ export const ExamsDomain: React.FC = () => {
             >
               {subjects.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
+            {exam && (
+              <select
+                aria-label="CAT or exam"
+                value={exam.id}
+                onChange={(e) => setSelectedExam(e.target.value)}
+                className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-64"
+              >
+                {sittings.map((e) => <option key={e.id} value={e.id}>{e.kind}: {e.name} ({formatDateDDMMYYYY(e.date)})</option>)}
+              </select>
+            )}
           </div>
           {subjectTeacher && (
             <p className="text-[13px] text-slate-600">
               Subject teacher: {subjectTeacher.teacherName}
-              {!canEnter && '. Only they can enter these marks.'}
+              {role === 'Teacher' && subjectTeacher.teacherId !== activeTeacherId && '. Only they can enter these marks.'}
             </p>
           )}
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
-                    <th className="py-3 px-4 whitespace-nowrap">Admission No.</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Student</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Score (0–100)</th>
-                    <th className="py-3 px-4 whitespace-nowrap">
-                      {system === 'CBC' ? 'CBC Performance Level' : '8-4-4 Grade'}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-[13px]">
-                  {classMarks.map((mk) => {
-                    const sev =
-                      mk.score === null
-                        ? 'red'
-                        : mk.score >= 65
-                          ? 'green'
-                          : mk.score >= 50
-                            ? 'amber'
-                            : 'red';
-                    return (
-                      <tr key={mk.id}>
-                        <td className="py-3 px-4 font-mono tabular-nums text-[#132A4A] whitespace-nowrap">{mk.admissionNumber}</td>
-                        <td className="py-3 px-4 font-medium text-[#0C1C33] whitespace-nowrap">{mk.studentName}</td>
-                        <td className="py-2.5 px-4">
-                          <input
-                            type="number"
-                            min={0}
-                            max={100}
-                            disabled={!canEnter}
-                            value={mk.score ?? ''}
-                            placeholder="Missing"
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === '') updateExamMark(mk.studentId, mk.subject, null);
-                              else {
-                                const n = Math.max(0, Math.min(100, Number(raw)));
-                                updateExamMark(mk.studentId, mk.subject, n);
-                              }
-                            }}
-                            className={`w-24 min-h-[40px] px-3 border rounded-lg font-mono tabular-nums text-sm ${
-                              mk.score === null ? 'border-[#FECACA] bg-[#FEF2F2]' : 'border-slate-300 bg-white'
-                            }`}
-                          />
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <StatusLabel severity={sev}>
-                            {system === 'CBC' ? scoreToCBC(mk.score) : scoreTo844(mk.score)}
-                          </StatusLabel>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          {!exam && <p className="text-sm text-slate-600">No CAT or exam has been held in this subject yet. Add one first; marks open on its day.</p>}
+          {exam && <PaperSheet key={exam.id} exam={exam} system={system} />}
         </div>
       )}
 
@@ -232,12 +185,12 @@ export const ExamsDomain: React.FC = () => {
           {state.examEvents.map((ev) => (
             <div key={ev.id} className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <p className="text-sm font-semibold text-[#0C1C33]">{ev.subject} · Grade {ev.grade}</p>
+                <p className="text-sm font-semibold text-[#0C1C33]">{ev.kind}: {ev.name} · {ev.subject} · Grade {ev.grade} {ev.stream}</p>
                 <p className="text-[13px] font-mono tabular-nums text-slate-600 mt-0.5">
-                  {formatDateDDMMYYYY(ev.date)} · {ev.time} · {ev.venue}
+                  {formatDateDDMMYYYY(ev.date)} · {ev.time}{ev.venue && ` · ${ev.venue}`}
                 </p>
               </div>
-              <StatusLabel severity={ev.status === 'Completed' ? 'green' : ev.status === 'Marks Missing' ? 'amber' : 'green'}>
+              <StatusLabel severity={ev.status === 'Marks Missing' || ev.status === 'Ready to submit' ? 'amber' : 'green'}>
                 {ev.status}
               </StatusLabel>
             </div>
@@ -245,72 +198,25 @@ export const ExamsDomain: React.FC = () => {
         </div>
       )}
 
+      {tab === 'results' && <ClassResults classKeys={resultClasses} />}
+
       {tab === 'report' && !reportStudent && (
         <p className="text-sm text-slate-600">No students yet.</p>
       )}
 
       {tab === 'report' && reportStudent && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <select
-              value={reportStudent.id}
-              onChange={(e) => setReportStudentId(e.target.value)}
-              className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-72"
-            >
-              {pupils.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.admissionNumber} — {s.name} (G{s.grade} {s.stream})
-                  </option>
-                ))}
-            </select>
-            <Button variant="secondary" size="sm" onClick={() => window.print()}>
-              <Printer className="w-4 h-4" />
-              Print preview
-            </Button>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 max-w-3xl space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-200">
-              <div>
-                <h2 className="text-xl font-semibold text-[#0C1C33]">Mlimani Ridge School</h2>
-                <p className="text-[13px] text-slate-600">
-                  Learner Progress Report · Term 3 · 2026 ({system === 'CBC' ? 'CBC Competency Scale' : '8-4-4 Grading'})
-                </p>
-              </div>
-              <p className="font-mono text-sm font-semibold text-[#132A4A]">{reportStudent.admissionNumber}</p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
-              <div><p className="text-[12px] text-slate-500">Learner</p><p className="font-semibold text-[#0C1C33]">{reportStudent.name}</p></div>
-              <div><p className="text-[12px] text-slate-500">Class</p><p className="font-medium">Grade {reportStudent.grade} {reportStudent.stream}</p></div>
-              <div><p className="text-[12px] text-slate-500">Average</p><p className="font-mono font-semibold text-[#132A4A]">{reportAvg !== null ? `${reportAvg}%` : 'Pending'}</p></div>
-            </div>
-
-            <table className="w-full text-left border-collapse border-t border-slate-200">
-              <thead>
-                <tr className="border-b border-slate-200 text-[12px] font-semibold text-slate-600">
-                  <th className="py-2.5 pr-4">Learning Area</th>
-                  <th className="py-2.5 px-4 text-right">Score</th>
-                  <th className="py-2.5 pl-4">{system === 'CBC' ? 'CBC Level' : 'Grade'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {reportMarks.map((mk) => (
-                  <tr key={mk.id}>
-                    <td className="py-3 pr-4 font-medium text-[#0C1C33]">{mk.subject}</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums">{mk.score ?? '—'}</td>
-                    <td className="py-3 pl-4 font-medium text-slate-700">
-                      {system === 'CBC' ? `${scoreToCBC(mk.score)} (${scoreToCBCShort(mk.score)})` : scoreTo844(mk.score)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            <p className="text-[13px] text-slate-600 pt-3 border-t border-slate-200">
-              Class teacher{reportClass?.classTeacherName ? ` (${reportClass.classTeacherName})` : ''} remark: Consistent effort throughout Term 3. Encourage daily reading in English and Kiswahili during the December holiday.
-            </p>
-          </div>
+        <div className="space-y-4 max-w-3xl">
+          <select
+            aria-label="Pupil"
+            value={reportStudent.id}
+            onChange={(e) => setReportStudentId(e.target.value)}
+            className="min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-medium sm:w-72"
+          >
+            {reportPupils.map((s) => (
+              <option key={s.id} value={s.id}>{s.admissionNumber} — {s.name} (G{s.grade} {s.stream})</option>
+            ))}
+          </select>
+          <ReportCard key={reportStudent.id} student={reportStudent} system={system} />
         </div>
       )}
     </div>

@@ -1,4 +1,4 @@
-use super::{allow, date, one_of, optional, own_records, record, refused, required, strings, today};
+use super::{exams, fees, one_family_each, allow, date, one_of, optional, own_records, record, refused, required, strings, today};
 use crate::{
     auth::{normalise_username, User},
     error::{reject, Result},
@@ -11,9 +11,6 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-const YEAR: i32 = 2026;
-const TERM: &str = "Term 3";
-const TERM_FEES: [i32; 6] = [36_000, 36_000, 39_000, 42_000, 45_000, 48_000];
 const OFFICE: [&str; 2] = ["Admin", "Registrar"];
 
 type Created = Result<(StatusCode, Json<Value>)>;
@@ -65,20 +62,21 @@ pub async fn admit(State(state): State<AppState>, Extension(user): Extension<Use
         }
     };
 
+    let (year, term) = fees::current(&mut *tx).await?;
     let (id, admission): (String, String) = sqlx::query_as(
         "INSERT INTO students (admission_number, name, gender, grade, stream, year, term, date_admitted, term_fee)
          VALUES ('MR-' || $1 || '-' || lpad(nextval('admission_numbers')::text, 3, '0'),
-                 $2, $3, $4, $5, $1, $6, $7::date, $8)
+                 $2, $3, $4, $5, $1, $6, $7::date,
+                 (SELECT tuition + meals + activity + books FROM term_fees WHERE grade = $4))
          RETURNING id::text, admission_number",
     )
-    .bind(YEAR)
+    .bind(year)
     .bind(&name)
     .bind(&gender)
     .bind(grade)
     .bind(&stream)
-    .bind(TERM)
+    .bind(term)
     .bind(today(&state).to_string())
-    .bind(TERM_FEES[grade as usize - 1])
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -134,6 +132,7 @@ pub async fn update_student(
         .bind(strings(&body["guardianIds"]))
         .execute(&mut *tx)
         .await?;
+        one_family_each(&mut tx, std::slice::from_ref(&id)).await?;
         changes.push("guardians".into());
     }
     if let Some(kemis) = body.get("kemis") {
@@ -159,31 +158,6 @@ pub async fn update_student(
 
     let detail = format!("{admission}: {}", changes.join(", "));
     record(&state, &user, "Students & Parents", "Student Updated", &detail).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Records money received. Finance itself moves to the database later.
-pub async fn add_payment(
-    State(state): State<AppState>,
-    Extension(user): Extension<User>,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> Done {
-    allow(&user, &["Admin", "Bursar"])?;
-    let Some(amount) = body["amount"].as_f64().filter(|a| *a > 0.0 && *a <= 10_000_000.0) else {
-        return reject(StatusCode::BAD_REQUEST, "Enter an amount above zero.");
-    };
-    let found: Option<(String,)> = sqlx::query_as(
-        "UPDATE students SET fee_paid = fee_paid + $2::numeric(12,2) WHERE id::text = $1 RETURNING admission_number",
-    )
-    .bind(&id)
-    .bind(amount)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((admission,)) = found else {
-        return reject(StatusCode::NOT_FOUND, "No such student.");
-    };
-    record(&state, &user, "Finance", "Fee Payment Recorded", &format!("{admission}: KES {amount:.2}")).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -255,6 +229,7 @@ pub async fn add_guardian(
     .bind(strings(&body["studentIds"]))
     .execute(&mut *tx)
     .await?;
+    one_family_each(&mut tx, &strings(&body["studentIds"])).await?;
     tx.commit().await?;
     record(&state, &user, "Students & Parents", "Guardian Added", &name).await?;
     created(json!({ "id": id }))
@@ -495,5 +470,6 @@ pub async fn decide_leave(
         return reject(StatusCode::NOT_FOUND, "No pending request with that id.");
     }
     record(&state, &user, "Teachers", &format!("Leave {status}"), &id).await?;
+    exams::cover_leave(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

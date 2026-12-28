@@ -22,7 +22,7 @@ interface DomainCardData {
 }
 
 export const AdminDashboard: React.FC = () => {
-  const { state, decideApproval, getAlerts } = useSchool();
+  const { state, term, year, decideApproval, getAlerts } = useSchool();
   const [query, setQuery] = useState('');
 
   const activeStudents = state.students.filter((s) => s.status === 'Active');
@@ -38,7 +38,7 @@ export const AdminDashboard: React.FC = () => {
     return { pct, present, total: entries.length };
   }, [todayRegs, totalEnrolled]);
 
-  const totalFeesTarget = activeStudents.reduce((a, s) => a + s.termFeeKES, 0);
+  const totalFeesTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.broughtForwardKES, 0);
   const totalFeesCollected = activeStudents.reduce((a, s) => a + s.feePaidKES, 0);
   const totalArrears = activeStudents.reduce((a, s) => a + s.feeBalanceKES, 0);
   const collectionPct = totalFeesTarget > 0 ? Math.round((totalFeesCollected / totalFeesTarget) * 100) : 0;
@@ -81,7 +81,7 @@ export const AdminDashboard: React.FC = () => {
     const lowKitchen = state.kitchenStock.filter((k) => k.quantity <= k.reorderLevel).length;
     const lowUniform = state.uniformItems.filter((u) => u.quantity <= 5).length;
     const overdueLib = state.libraryLoans.filter((l) => l.status === 'Overdue').length;
-    const missingMarks = state.examMarks.filter((m) => m.score === null).length;
+    const missingMarks = state.examEvents.reduce((sum, e) => sum + e.missing, 0);
     const noUpi = state.students.filter((s) => s.kemis.status !== 'Registered').length;
     const booksOut = state.textbooks.reduce((a, b) => a + b.issuedCopies, 0);
     const booksTotal = state.textbooks.reduce((a, b) => a + b.totalCopies, 0);
@@ -141,7 +141,7 @@ export const AdminDashboard: React.FC = () => {
         statusText: 'Synced',
         metrics: [
           { label: 'Guardians', value: String(state.guardians.length) },
-          { label: 'SMS sent', value: String(state.smsLogs.length) },
+          { label: 'Messages logged', value: String(state.smsLogs.length) },
         ],
       },
       {
@@ -224,7 +224,7 @@ export const AdminDashboard: React.FC = () => {
     <div className="space-y-7">
       <PageHeader
         title="School Overview"
-        subtitle={`Term 3 · 2026 · ${formatDateDDMMYYYY(getTodayISO())}`}
+        subtitle={`${term} · ${year} · ${formatDateDDMMYYYY(getTodayISO())}`}
         domain="audit"
         action={
           <Link to="/audit">

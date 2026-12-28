@@ -1,15 +1,17 @@
 // A teacher's own page: today's lessons and class lists, the class they are in charge of
 // with its attendance, other teachers' notes and parents' contacts, their timetable and leave.
 import React, { useState } from 'react';
-import { formatDateDDMMYYYY, useSchool } from '../../data/schoolData';
+import { formatDateDDMMYYYY, formatDateTimeEAT, useSchool } from '../../data/schoolData';
 import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 import { LeaveRequest } from '../../data/schoolData';
-import { PageHeader, SegmentedTabs, StatCard, StatusLabel } from '../../components/ui';
+import { Button, PageHeader, SegmentedTabs, StatCard, StatusLabel } from '../../components/ui';
 import { LessonRegister } from '../registration/LessonRegister';
 import { TimetableGrid, codeFor } from './TimetableGrid';
 import { MARK_FILL } from './schoolDay';
+import { ExamDay } from '../exams/ExamDay';
+import { ClassResults } from '../exams/ClassResults';
 
-type Tab = 'today' | 'class' | 'timetable' | 'leave';
+type Tab = 'today' | 'class' | 'results' | 'parents' | 'timetable' | 'leave';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const badge = 'inline-flex items-center justify-center w-7 h-7 rounded-md border text-[12px] font-bold no-underline';
@@ -24,7 +26,7 @@ function schoolDayFrom(date: string) {
 }
 
 export const TeacherPortal: React.FC = () => {
-  const { state, today, activeTeacherId, userName, requestLeave } = useSchool();
+  const { state, today, activeTeacherId, userName, requestLeave, readParentNote } = useSchool();
   const [tab, setTab] = useState<Tab>('today');
   const me = state.teachers.find((t) => t.id === activeTeacherId);
   const myClass = state.streams.find((s) => s.classTeacherId !== '' && s.classTeacherId === activeTeacherId);
@@ -65,6 +67,7 @@ export const TeacherPortal: React.FC = () => {
   const late = pupils.filter((p) => marksOf(p.id).includes('Late'));
   const present = pupils.filter((p) => marksOf(p.id).length > 0 && marksOf(p.id).every((m) => m === 'Present'));
   const myLeave = state.leaveRequests.filter((l) => l.teacherId === me.id);
+  const unread = state.parentNotes.filter((n) => !n.readAt).length;
   const notes = classRegisters.filter((r) => r.note).slice(0, 20);
 
   return (
@@ -78,7 +81,8 @@ export const TeacherPortal: React.FC = () => {
       <SegmentedTabs
         tabs={[
           { id: 'today', label: 'Lessons' },
-          ...(myClass ? [{ id: 'class', label: 'My class' }] : []),
+          ...(myClass ? [{ id: 'class', label: 'My class' }, { id: 'results', label: 'Results' }] : []),
+          ...(myClass || state.parentNotes.length > 0 ? [{ id: 'parents', label: 'From parents', count: unread || undefined }] : []),
           { id: 'timetable', label: 'Timetable' },
           { id: 'leave', label: 'Leave', count: myLeave.filter((l) => l.status === 'Pending').length || undefined },
         ]}
@@ -88,6 +92,8 @@ export const TeacherPortal: React.FC = () => {
 
       {tab === 'today' && (
         <div className="space-y-4">
+          <ExamDay />
+
           {isToday ? (
             <LessonRegister />
           ) : (
@@ -232,6 +238,32 @@ export const TeacherPortal: React.FC = () => {
             </ul>
           </section>
         </div>
+      )}
+
+      {tab === 'results' && myClass && <ClassResults classKeys={[`${myClass.grade}-${myClass.stream}`]} />}
+
+      {tab === 'parents' && (
+        <section className={`${box} p-4`}>
+          <h2 className="text-base font-semibold text-[#0C1C33]">Notes from parents</h2>
+          <p className="text-[13px] text-slate-600">Sent to you as class teacher. No other staff can read them here.</p>
+          {state.parentNotes.length === 0 && <p className="mt-3 text-sm text-slate-600">No notes yet.</p>}
+          <ul className="mt-1 divide-y divide-slate-100">
+            {state.parentNotes.map((n) => (
+              <li key={n.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 basis-60">
+                  <p className="text-sm font-semibold text-[#0C1C33]">{n.studentName}</p>
+                  <p className="text-sm text-[#0C1C33] whitespace-pre-wrap break-words">{n.body}</p>
+                  <p className="mt-1 text-[12px] text-slate-500">{n.guardianName} · {formatDateTimeEAT(n.sentAt)}</p>
+                </div>
+                {n.readAt ? (
+                  <StatusLabel severity="green">Read</StatusLabel>
+                ) : (
+                  <Button size="sm" variant="secondary" onClick={() => readParentNote(n.id)}>Mark as read</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {tab === 'timetable' && <TimetableGrid />}

@@ -11,6 +11,7 @@ import {
   Trophy,
   Shirt,
   BookOpen,
+  CalendarDays,
   Library,
   FileSpreadsheet,
   HeartHandshake,
@@ -43,6 +44,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/registration', label: 'Class Registration', icon: ClipboardCheck, group: 'Core' },
   { path: '/students', label: 'Students & Parents', icon: Users, group: 'Core' },
   { path: '/exams', label: 'Exams', icon: FileSpreadsheet, group: 'Core' },
+  { path: '/calendar', label: 'Calendar', icon: CalendarDays, group: 'Core' },
   { path: '/teachers', label: 'Teachers', icon: GraduationCap, group: 'Core' },
   { path: '/finance', label: 'Finance', icon: Wallet, group: 'Operations' },
   { path: '/transport', label: 'Transport', icon: Bus, group: 'Operations' },
@@ -57,7 +59,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { role, userName } = useSchool();
+  const { role, userName, term, year } = useSchool();
   const { signOut } = useAuth();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
@@ -156,7 +158,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </header>
 
       <Modal open={passwordOpen} onClose={() => setPasswordOpen(false)} title="Change password">
-        <PasswordForm onDone={() => setPasswordOpen(false)} onCancel={() => setPasswordOpen(false)} cancelLabel="Cancel" />
+        <PasswordForm shared={role === 'Parent'} onDone={() => setPasswordOpen(false)} onCancel={() => setPasswordOpen(false)} cancelLabel="Cancel" />
       </Modal>
 
       {/* Body Layout */}
@@ -170,7 +172,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <p className="text-[12px] font-medium text-slate-900 truncate">
                   {userName}
                 </p>
-                <p className="text-[12px] text-slate-500">Term 3 · 2026 · Nairobi</p>
+                <p className="text-[12px] text-slate-500">{term} · {year} · Nairobi</p>
               </div>
             </div>
           </aside>

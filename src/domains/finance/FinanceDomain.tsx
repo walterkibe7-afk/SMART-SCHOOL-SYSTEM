@@ -1,13 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Smartphone } from 'lucide-react';
 import {
+  MpesaPayment,
   formatDateDDMMYYYY,
   formatDateTimeEAT,
   formatKES,
-  getTodayISO,
   useSchool,
 } from '../../data/schoolData';
-import { useAuth } from '../../auth';
 import {
   Button,
   Field,
@@ -19,21 +17,15 @@ import {
   StatusLabel,
   inputClass,
 } from '../../components/ui';
+import { FeesTab } from './FeesTab';
+import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
 type FinTab = 'payments' | 'unmatched' | 'balances' | 'invoices' | 'structures' | 'expenses';
 
 export const FinanceDomain: React.FC = () => {
-  const { account } = useAuth();
-  const { state, role, matchPayment, sendStkPushMock, addExpense } = useSchool();
+  const { state, role, matchPayment, recordPayment, addExpense } = useSchool();
   const [tab, setTab] = useState<FinTab>('payments');
   const [query, setQuery] = useState('');
-
-  // STK Push modal
-  const [stkOpen, setStkOpen] = useState(false);
-  const [stkAdm, setStkAdm] = useState('');
-  const [stkPhone, setStkPhone] = useState('');
-  const [stkAmount, setStkAmount] = useState('');
-  const [stkResult, setStkResult] = useState('');
 
   // Match unmatched modal
   const [matchingId, setMatchingId] = useState<string | null>(null);
@@ -47,7 +39,7 @@ export const FinanceDomain: React.FC = () => {
   const [expAmount, setExpAmount] = useState('');
 
   const activeStudents = state.students.filter((s) => s.status === 'Active');
-  const totalTarget = activeStudents.reduce((a, s) => a + s.termFeeKES, 0);
+  const totalTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.broughtForwardKES, 0);
   const totalCollected = activeStudents.reduce((a, s) => a + s.feePaidKES, 0);
   const totalArrears = activeStudents.reduce((a, s) => a + s.feeBalanceKES, 0);
   const unmatchedPayments = state.payments.filter((p) => p.status === 'Unmatched');
@@ -61,13 +53,6 @@ export const FinanceDomain: React.FC = () => {
       .sort((a, b) => b.feeBalanceKES - a.feeBalanceKES);
   }, [activeStudents, query]);
 
-  const handleStkPush = () => {
-    const amt = Number(stkAmount);
-    if (!stkAdm || !stkPhone || !amt || amt <= 0) return;
-    const pay = sendStkPushMock(stkAdm, stkPhone, amt);
-    setStkResult(`Mock STK Push confirmed · Receipt ${pay.receiptCode} for ${formatKES(amt)}.`);
-  };
-
   const handleAddExpense = () => {
     const amt = Number(expAmount);
     if (!expTitle.trim() || !expVendor.trim() || !amt || amt <= 0) return;
@@ -76,8 +61,6 @@ export const FinanceDomain: React.FC = () => {
       category: expCategory,
       vendor: expVendor.trim(),
       amountKES: amt,
-      date: getTodayISO(),
-      requestedBy: account.name,
     });
     setExpTitle('');
     setExpVendor('');
@@ -89,24 +72,33 @@ export const FinanceDomain: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Finance"
-        subtitle="M-Pesa Paybill 408210 · Account number = Admission number"
+        subtitle="Payments received, balances and expenses"
         domain="finance"
         action={
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => setExpOpen(true)}>
               Log expense
             </Button>
-            <Button
+            <RecordForm
+              button="Record payment"
+              title="Record a payment received"
               variant="accent"
-              size="sm"
-              onClick={() => {
-                setStkResult('');
-                setStkOpen(true);
+              fields={[
+                { name: 'accountNumber', label: 'Admission number the payer gave' },
+                { name: 'amountKES', label: 'Amount (KES)', type: 'number' },
+                { name: 'method', label: 'Paid by', type: 'select', options: toOptions(['M-Pesa Paybill', 'Bank Transfer', 'Cash']) },
+                { name: 'receiptCode', label: 'Receipt number' },
+                { name: 'payerName', label: 'Payer name', optional: true },
+                { name: 'payerPhone', label: 'Payer phone', optional: true },
+              ]}
+              onSave={async (v) => {
+                const res = await recordPayment({
+                  accountNumber: v.accountNumber, amountKES: Number(v.amountKES), receiptCode: v.receiptCode,
+                  method: v.method as MpesaPayment['method'], payerName: v.payerName, payerPhone: v.payerPhone,
+                });
+                return res.ok ? undefined : res.error;
               }}
-            >
-              <Smartphone className="w-4 h-4" />
-              STK Push request
-            </Button>
+            />
           </div>
         }
       />
@@ -120,11 +112,11 @@ export const FinanceDomain: React.FC = () => {
 
       <SegmentedTabs
         tabs={[
-          { id: 'payments', label: 'M-Pesa Payments', count: state.payments.length },
+          { id: 'payments', label: 'Payments', count: state.payments.length },
           { id: 'unmatched', label: 'Unmatched Queue', count: unmatchedPayments.length },
           { id: 'balances', label: 'Student Balances' },
           { id: 'invoices', label: 'Invoices' },
-          { id: 'structures', label: 'Fee Structures' },
+          { id: 'structures', label: 'Fees & Term' },
           { id: 'expenses', label: 'Expenses' },
         ]}
         active={tab}
@@ -172,7 +164,7 @@ export const FinanceDomain: React.FC = () => {
       {tab === 'unmatched' && (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
           {unmatchedPayments.length === 0 ? (
-            <p className="p-6 text-sm text-slate-500">All M-Pesa Paybill payments are matched to student accounts.</p>
+            <p className="p-6 text-sm text-slate-500">All payments are matched to student accounts.</p>
           ) : (
             unmatchedPayments.map((p) => (
               <div key={p.id} className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -216,7 +208,7 @@ export const FinanceDomain: React.FC = () => {
                       <td className="py-3 px-4 font-mono tabular-nums text-[#132A4A] whitespace-nowrap">{s.admissionNumber}</td>
                       <td className="py-3 px-4 font-medium text-[#0C1C33] whitespace-nowrap">{s.name}</td>
                       <td className="py-3 px-4 text-slate-600 whitespace-nowrap">Grade {s.grade} {s.stream}</td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">{formatKES(s.termFeeKES)}</td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">{formatKES(s.termFeeKES + s.broughtForwardKES)}</td>
                       <td className="py-3 px-4 font-mono tabular-nums text-right text-[#15803D] whitespace-nowrap">{formatKES(s.feePaidKES)}</td>
                       <td className={`py-3 px-4 font-mono tabular-nums text-right font-semibold whitespace-nowrap ${s.feeBalanceKES >= 25000 ? 'text-[#B91C1C]' : s.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-slate-500'}`}>
                         {formatKES(s.feeBalanceKES)}
@@ -268,39 +260,7 @@ export const FinanceDomain: React.FC = () => {
         </div>
       )}
 
-      {tab === 'structures' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
-                  <th className="py-3 px-4 whitespace-nowrap">Grade</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Tuition</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Meals</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Activity</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Books Levy</th>
-                  <th className="py-3 px-4 whitespace-nowrap text-right">Day Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-[13px] font-mono tabular-nums">
-                {state.feeStructures.map((fs) => {
-                  const total = fs.tuitionKES + fs.mealsKES + fs.activityKES + fs.booksLevyKES;
-                  return (
-                    <tr key={fs.id}>
-                      <td className="py-3 px-4 font-sans font-semibold text-[#0C1C33] whitespace-nowrap">Grade {fs.grade}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">{formatKES(fs.tuitionKES)}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">{formatKES(fs.mealsKES)}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">{formatKES(fs.activityKES)}</td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">{formatKES(fs.booksLevyKES)}</td>
-                      <td className="py-3 px-4 text-right font-semibold text-[#132A4A] whitespace-nowrap">{formatKES(total)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {tab === 'structures' && <FeesTab />}
 
       {tab === 'expenses' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -337,40 +297,6 @@ export const FinanceDomain: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* STK Push Modal */}
-      <Modal open={stkOpen} onClose={() => setStkOpen(false)} title="Send M-Pesa STK Push (Demo)">
-        <div className="space-y-4">
-          <p className="text-[13px] text-slate-600">
-            Simulates sending an M-Pesa prompt to the parent&apos;s phone via Paybill <strong>408210</strong>. No real money is charged.
-          </p>
-          <Field label="Admission number (account number)">
-            <select value={stkAdm} onChange={(e) => setStkAdm(e.target.value)} className={inputClass}>
-              <option value="">Select…</option>
-              {activeStudents.map((s) => (
-                <option key={s.id} value={s.admissionNumber}>
-                  {s.admissionNumber} — {s.name} (bal {formatKES(s.feeBalanceKES)})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Parent M-Pesa phone number">
-            <input value={stkPhone} onChange={(e) => setStkPhone(e.target.value)} className={inputClass} />
-          </Field>
-          <Field label="Amount (KES)">
-            <input type="number" value={stkAmount} onChange={(e) => setStkAmount(e.target.value)} className={inputClass} />
-          </Field>
-          {stkResult && (
-            <div className="p-3 bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg text-sm font-medium text-[#15803D]">
-              {stkResult}
-            </div>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setStkOpen(false)}>Close</Button>
-            <Button variant="accent" onClick={handleStkPush}>Send prompt</Button>
-          </div>
-        </div>
-      </Modal>
 
       {/* Match Unmatched Modal */}
       <Modal open={Boolean(matchingId)} onClose={() => setMatchingId(null)} title="Match Paybill Payment">

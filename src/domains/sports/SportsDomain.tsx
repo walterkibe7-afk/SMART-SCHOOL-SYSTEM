@@ -57,7 +57,7 @@ export const SportsDomain: React.FC = () => {
                 addRecord('sportsTeams', {
                   name: v.name, sport: v.sport as 'Football', ageGroup: v.ageGroup, coachName: v.coachName,
                   captainName: v.captainName, playerCount: Number(v.playerCount),
-                }, 'Sports', v.name)
+                })
               }
             />
             <RecordForm
@@ -72,7 +72,7 @@ export const SportsDomain: React.FC = () => {
               onSave={(v) =>
                 addRecord('sportsEquipment', {
                   item: v.item, sport: v.sport, quantity: Number(v.quantity), condition: v.condition as 'Good',
-                }, 'Sports', v.item)
+                })
               }
             />
             <Button variant="primary" size="sm" disabled={state.sportsTeams.length === 0} onClick={() => setAddOpen(true)}>Add fixture</Button>

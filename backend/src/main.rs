@@ -141,7 +141,30 @@ async fn account_command(command: &str) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts".into()),
+        // Families, fees, marks, attendance, trips and stock for a made-up school. Prints the parent logins.
+        "dummy-data" => {
+            if secure_cookie() {
+                return Err("Not on a live server.".into());
+            }
+            let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
+            let logger = Logger::new(std::env::temp_dir().join("school-api-dummy")).map_err(|e| e.to_string())?;
+            let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
+            let state = AppState {
+                database: ping.clone(),
+                cache: ping,
+                logger: Arc::new(logger),
+                db: database().await?,
+                redis: redis::Client::open(redis_url).map_err(|e| e.to_string())?,
+                secure_cookie: false,
+                school_date: school_date(),
+                school_time: school_time(),
+            };
+            for line in school_api::school::dummy::load(state).await? {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts, dummy-data".into()),
     }
 }
 
