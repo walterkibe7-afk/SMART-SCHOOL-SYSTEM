@@ -98,11 +98,18 @@ export interface Student {
   guardianId: string;
   guardianIds: string[];
   transportRouteId: string | null;
+  stopId: string | null;
+  /** Null when it is the same as the morning's. */
+  eveningStopId: string | null;
   boardingStatus: 'Day' | 'Lunch Program';
   healthNote: string;
   disciplineNote: string;
   feeBalanceKES: number;
   termFeeKES: number;
+  /** This term's bus charge, apart from the term fee. */
+  transportFeeKES: number;
+  /** Null when none is recorded, or this role may not see it. */
+  home: MapPlace | null;
   feePaidKES: number;
   /** Owed from earlier terms, or below zero if overpaid. */
   broughtForwardKES: number;
@@ -293,6 +300,48 @@ export interface LeaveRequest {
 }
 
 // Transport
+export interface MapPlace {
+  lat: number;
+  lng: number;
+  landmark: string;
+}
+
+/** A fixed place where a route's bus stops. */
+export interface RouteStop {
+  id: string;
+  name: string;
+  /** Null until the transport office adds the pin. */
+  lat: number | null;
+  lng: number | null;
+  /** One family's own gate, which other parents never get. */
+  private: boolean;
+}
+
+/** A parent asking for a stop, for one child or several together. */
+export interface TransportRequest {
+  id: string;
+  studentIds: string[];
+  routeId: string;
+  /** Null once the stop has been removed. */
+  stopId: string | null;
+  /** Null when it is the same as the morning's. */
+  eveningStopId: string | null;
+  status: 'Pending' | 'Approved' | 'Declined' | 'Cancelled';
+  reason: string;
+  requestedBy: string;
+  requestedAt: string; // ISO
+}
+
+/** A stop as the maps draw it, if it has a pin. */
+export const pinOf = (stop: RouteStop) =>
+  stop.lat !== null && stop.lng !== null ? { place: { lat: stop.lat, lng: stop.lng }, name: stop.name } : null;
+
+/** Where the bus meets a pupil on this trip, if that is known. */
+export function stopOf(student: Student | undefined, routes: TransportRoute[], shift: BusTrip['shift']): RouteStop | undefined {
+  const id = (shift === 'Evening' && student?.eveningStopId) || student?.stopId;
+  return routes.flatMap((r) => r.stops).find((s) => s.id === id);
+}
+
 export interface Bus {
   id: string;
   regNumber: string; // KDA 412B
@@ -310,7 +359,10 @@ export interface Bus {
 export interface TransportRoute {
   id: string;
   name: string;
-  stops: string[];
+  /** In the order they were added. */
+  stops: RouteStop[];
+  /** Only sent when adding a route. */
+  stopNames?: string[];
   morningDeparture: string; // HH:mm EAT
   eveningDeparture: string; // HH:mm EAT
   termFeeKES: number;
@@ -773,6 +825,7 @@ interface ServerRecords {
   buses: Bus[];
   routes: TransportRoute[];
   trips: BusTrip[];
+  transportRequests: TransportRequest[];
   payments: MpesaPayment[];
   expenses: ExpenseRecord[];
   smsLogs: SmsMessage[];
@@ -832,7 +885,7 @@ function toState(data: ServerData, today: string): SchoolState {
           studentName: s.name,
           grade: s.grade,
           term: `${s.term} ${s.year}`,
-          totalKES: Math.max(0, s.termFeeKES + s.broughtForwardKES),
+          totalKES: Math.max(0, s.termFeeKES + s.transportFeeKES + s.broughtForwardKES),
           paidKES: s.feePaidKES,
           dueDate,
           status: s.feeBalanceKES === 0 ? 'Paid' : dueDate < today ? 'Overdue' : 'Partial',
@@ -878,6 +931,7 @@ export interface AdmitStudentPayload {
   gender: 'M' | 'F';
   grade: GradeLevel;
   passedInterview: boolean;
+  home: MapPlace | null;
   forcedStream?: StreamName;
   overrideOverflow?: boolean;
 }
@@ -897,6 +951,16 @@ export type RecordKey =
 const OWN_ROUTES: Partial<Record<RecordKey, string>> = {
   teachers: '/api/teachers', timetable: '/api/timetable', guardians: '/api/guardians', examEvents: '/api/exams',
 };
+
+export interface StudentPatch {
+  guardianIds?: string[];
+  transportRouteId?: string | null;
+  /** Also puts the pupil on the stop's route. */
+  stopId?: string;
+  eveningStopId?: string | null;
+  /** Admin only, once the pupil is off the bus. */
+  removeTransportCharge?: true;
+}
 
 export interface NewPayment {
   receiptCode: string;
@@ -929,7 +993,8 @@ export interface SchoolContextValue {
   canAccessClass: (grade: GradeLevel, stream: StreamName) => boolean;
   addRecord: <K extends RecordKey>(key: K, record: Partial<SchoolState[K][number]>) => Promise<string | void>;
   saveMenuDay: (menu: MenuDay) => Promise<string | void>;
-  assignStudent: (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) => void;
+  assignStudent: (studentId: string, patch: StudentPatch) => void;
+  setHome: (studentId: string, home: MapPlace) => Promise<Outcome>;
   // Registration
   admitStudent: (payload: AdmitStudentPayload) => Promise<AdmitStudentResult>;
   updateStudentStatus: (admissionNumber: string, status: StudentStatus) => void;
@@ -959,6 +1024,12 @@ export interface SchoolContextValue {
   startTrip: (busId: string, shift: BusTrip['shift']) => Promise<Outcome>;
   markRide: (tripId: string, studentId: string, status: RideStatus) => void;
   endTrip: (tripId: string, note: string) => Promise<Outcome>;
+  requestTransport: (request: Pick<TransportRequest, 'studentIds' | 'stopId' | 'eveningStopId'>) => Promise<Outcome>;
+  /** No id adds a stop at the end of the route. */
+  saveStop: (routeId: string, stopId: string | null, stop: Omit<RouteStop, 'id'>) => Promise<Outcome>;
+  removeStop: (stopId: string) => void;
+  cancelTransport: (requestId: string) => void;
+  decideTransport: (requestId: string, decision: 'Approved' | 'Declined', reason: string) => Promise<Outcome>;
   updateBusExpiry: (busId: string, field: 'insuranceExpiry' | 'inspectionExpiry', date: string) => void;
   // Students & SMS
   sendSms: (recipientName: string, phone: string, message: string, category: SmsMessage['category']) => void;
@@ -1110,9 +1181,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const saveMenuDay = useCallback((menu: MenuDay) => addRecord('weeklyMenu', menu), [addRecord]);
 
   const assignStudent = useCallback(
-    (studentId: string, patch: { guardianIds?: string[]; transportRouteId?: string | null }) =>
-      sendOrWarn(`/api/students/${studentId}`, 'PATCH', patch),
+    (studentId: string, patch: StudentPatch) => sendOrWarn(`/api/students/${studentId}`, 'PATCH', patch),
     [sendOrWarn],
+  );
+  const setHome = useCallback(
+    (studentId: string, home: MapPlace) => send(`/api/students/${studentId}`, 'PATCH', { home }),
+    [send],
   );
 
   const admitStudent = useCallback(
@@ -1238,6 +1312,24 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const endTrip = useCallback(
     (tripId: string, note: string) => send(`/api/trips/${tripId}/end`, 'POST', { note }),
+    [send],
+  );
+  const requestTransport = useCallback<SchoolContextValue['requestTransport']>(
+    (request) => send('/api/transport-requests', 'POST', request),
+    [send],
+  );
+  const saveStop = useCallback<SchoolContextValue['saveStop']>(
+    (routeId, stopId, stop) =>
+      stopId ? send(`/api/stops/${stopId}`, 'PUT', stop) : send(`/api/routes/${routeId}/stops`, 'POST', stop),
+    [send],
+  );
+  const removeStop = useCallback((stopId: string) => sendOrWarn(`/api/stops/${stopId}`, 'DELETE', undefined), [sendOrWarn]);
+  const cancelTransport = useCallback(
+    (requestId: string) => sendOrWarn(`/api/transport-requests/${requestId}/cancel`, 'POST', {}),
+    [sendOrWarn],
+  );
+  const decideTransport = useCallback<SchoolContextValue['decideTransport']>(
+    (requestId, decision, reason) => send(`/api/transport-requests/${requestId}/decide`, 'POST', { decision, reason }),
     [send],
   );
   const updateBusExpiry = useCallback(
@@ -1501,6 +1593,12 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         saveMenuDay,
         assignStudent,
         admitStudent,
+        setHome,
+        requestTransport,
+        saveStop,
+        removeStop,
+        cancelTransport,
+        decideTransport,
         updateStudentStatus,
         updateStreamCapacity,
         updateKemisRecord,

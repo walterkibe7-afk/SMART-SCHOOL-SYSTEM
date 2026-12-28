@@ -94,7 +94,9 @@ pub async fn start_term(
         .execute(&mut *tx)
         .await?;
     let pupils = sqlx::query(
-        "UPDATE students s SET fee_brought_forward = s.fee_brought_forward + s.term_fee - s.fee_paid, fee_paid = 0,
+        "UPDATE students s SET fee_brought_forward = s.fee_brought_forward + s.term_fee + s.transport_fee - s.fee_paid, fee_paid = 0,
+             transport_fee = coalesce((SELECT (r.data->>'termFeeKES')::numeric FROM records r
+                 WHERE r.kind = 'routes' AND r.id::text = s.transport_route_id), 0),
              term_fee = f.tuition + f.meals + f.activity + f.books, year = $1, term = $2
          FROM term_fees f WHERE f.grade = s.grade AND s.status = 'Active'",
     )

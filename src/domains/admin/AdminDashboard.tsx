@@ -38,7 +38,7 @@ export const AdminDashboard: React.FC = () => {
     return { pct, present, total: entries.length };
   }, [todayRegs, totalEnrolled]);
 
-  const totalFeesTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.broughtForwardKES, 0);
+  const totalFeesTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.transportFeeKES + s.broughtForwardKES, 0);
   const totalFeesCollected = activeStudents.reduce((a, s) => a + s.feePaidKES, 0);
   const totalArrears = activeStudents.reduce((a, s) => a + s.feeBalanceKES, 0);
   const collectionPct = totalFeesTarget > 0 ? Math.round((totalFeesCollected / totalFeesTarget) * 100) : 0;

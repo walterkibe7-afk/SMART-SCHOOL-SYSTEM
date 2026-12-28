@@ -1,6 +1,6 @@
 //! The simpler lists of the school: each kind has fixed fields and the roles that keep it.
 
-use super::{allow, date, one_of, optional, record, refused, required, strings, today};
+use super::{allow, date, one_of, optional, record, refused, required, strings, today, transport};
 use crate::{
     auth::User,
     error::{reject, Result},
@@ -20,7 +20,6 @@ enum Is {
     Number,
     Date,
     Grade,
-    Names,
     Choice(&'static [&'static str]),
 }
 use Is::*;
@@ -55,7 +54,7 @@ const KINDS: &[Kind] = &[
         ("conductorName", Maybe), ("insuranceExpiry", Date), ("inspectionExpiry", Date), ("routeId", Maybe),
     ] },
     Kind { name: "routes", area: "Transport", keepers: TRANSPORT, readers: &["Registrar", "Parent"], newest_first: false, fields: &[
-        ("name", Text), ("stops", Names), ("morningDeparture", Text), ("eveningDeparture", Text),
+        ("name", Text), ("morningDeparture", Text), ("eveningDeparture", Text),
         ("termFeeKES", Number), ("assignedBusId", Maybe),
     ] },
     Kind { name: "notices", area: "Students & Parents", keepers: &["Admin"], readers: &["Registrar", "Parent"], newest_first: true, fields: &[
@@ -168,7 +167,6 @@ fn clean(kind: &Kind, body: &Value) -> Result<Value> {
                 Some(grade) => json!(grade),
                 None => return reject(StatusCode::BAD_REQUEST, "Choose a grade."),
             },
-            Names => json!(strings(&body[*name]).into_iter().take(50).map(|s| s.chars().take(100).collect::<String>()).collect::<Vec<_>>()),
             Choice(choices) => json!(one_of(body, name, choices)?),
         };
         data.insert((*name).into(), value);
@@ -197,7 +195,7 @@ async fn merge(tx: &mut sqlx::PgConnection, id: &str, patch: Value) -> Result<()
 }
 
 /// The record, locked until the transaction ends so counts cannot be changed twice at once.
-async fn locked(tx: &mut sqlx::PgConnection, kind: &str, id: &str) -> Result<Value> {
+pub(super) async fn locked(tx: &mut sqlx::PgConnection, kind: &str, id: &str) -> Result<Value> {
     let row: Option<(String,)> =
         sqlx::query_as("SELECT data::text FROM records WHERE kind = $1 AND id::text = $2 FOR UPDATE")
             .bind(kind)
@@ -277,6 +275,11 @@ pub async fn add(
         locked(&mut tx, list, id).await?;
     }
     let id = insert(&mut tx, kind.name, &data).await?;
+    if kind.name == "routes" {
+        for stop in strings(&body["stopNames"]).iter().take(50) {
+            transport::insert_stop(&mut tx, &id, &json!({ "name": stop })).await?;
+        }
+    }
     if let Some((_, own, theirs, other)) = &other {
         pair(&mut tx, own, &id, other).await?;
         pair(&mut tx, theirs, other, &id).await?;

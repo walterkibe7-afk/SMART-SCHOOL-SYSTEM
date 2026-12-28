@@ -6,8 +6,9 @@
 #   -DevAccounts  make one local test account per role (the app must be running)
 #   -TeacherAccounts  give every dummy teacher (@example.com) a login and password, listed in test-accounts.csv
 #   -DummyData  fill a made-up school with families, fees, marks, trips and stock; parent logins go in test-parent-accounts.csv
+#   -SimulateBus  pretend to drive the buses that have a trip running, to try out the live map
 #   -Stop      stop the containers (the data is kept)
-param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DummyData, [switch]$NoWeb, [int]$WebPort = 3000)
+param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DummyData, [switch]$SimulateBus, [switch]$NoWeb, [int]$WebPort = 3000)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $backend = Join-Path $root 'backend'
@@ -89,7 +90,7 @@ if ($Test) {
     return
 }
 # The account commands need the app running; start it if it is not.
-if ($CreateAdmin -or $DevAccounts -or $TeacherAccounts -or $DummyData) {
+if ($CreateAdmin -or $DevAccounts -or $TeacherAccounts -or $DummyData -or $SimulateBus) {
     $running = (Test-Container 'mlimani-api') -and ((podman inspect mlimani-api --format '{{.State.Running}}') -eq 'true')
     $database = (Test-Container 'mlimani-db') -and ((podman inspect mlimani-db --format '{{.State.Running}}') -eq 'true')
     if (-not ($running -and $database)) { & $PSCommandPath -WebPort $WebPort }
@@ -104,6 +105,11 @@ if ($DummyData) {
     Assert-Ok 'Adding the dummy data'
     Set-Content -Path (Join-Path $root 'test-parent-accounts.csv') -Encoding utf8 -Value (@('phone,other_parent_phone,password,name,children') + $lines)
     Write-Host "Added. $(@($lines).Count) family logins are listed in test-parent-accounts.csv"
+    return
+}
+if ($SimulateBus) {
+    podman exec mlimani-api school-api simulate-bus
+    Assert-Ok 'Simulating the bus'
     return
 }
 if ($TeacherAccounts) {

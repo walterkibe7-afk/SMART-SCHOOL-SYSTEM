@@ -1,4 +1,4 @@
-use super::{exams, fees, one_family_each, allow, date, one_of, optional, own_records, record, refused, required, strings, today};
+use super::{curriculum, exams, fees, one_family_each, allow, date, one_of, optional, own_records, record, refused, required, strings, today, transport};
 use crate::{
     auth::{normalise_username, User},
     error::{reject, Result},
@@ -79,6 +79,9 @@ pub async fn admit(State(state): State<AppState>, Extension(user): Extension<Use
     .bind(today(&state).to_string())
     .fetch_one(&mut *tx)
     .await?;
+    if !body["home"].is_null() {
+        transport::set_home(&mut tx, &id, &body["home"]).await?;
+    }
     tx.commit().await?;
 
     let detail = format!("{name} ({admission}) placed in Grade {grade} {stream}.");
@@ -86,7 +89,7 @@ pub async fn admit(State(state): State<AppState>, Extension(user): Extension<Use
     created(json!({ "id": id, "admissionNumber": admission, "name": name, "grade": grade, "stream": stream }))
 }
 
-/// Status, guardians, bus route and KEMIS details.
+/// Status, guardians, home, bus route and KEMIS details.
 pub async fn update_student(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -115,12 +118,35 @@ pub async fn update_student(
         changes.push(format!("status {status}"));
     }
     if body.get("transportRouteId").is_some() {
-        sqlx::query("UPDATE students SET transport_route_id = nullif($2, '') WHERE id::text = $1")
+        let route = optional(&body, "transportRouteId", 60)?;
+        if route.is_empty() {
+            // Leaving the bus does not refund the term. An Admin can take the charge off below.
+            sqlx::query("UPDATE students SET transport_route_id = NULL, stop_id = NULL, evening_stop_id = NULL WHERE id::text = $1").bind(&id).execute(&mut *tx).await?;
+        } else {
+            transport::join(&mut tx, std::slice::from_ref(&id), &route, None).await?;
+        }
+        changes.push("bus route".into());
+    }
+    // A stop says which route it is on.
+    if body.get("stopId").is_some() {
+        let stops = transport::stops_in(&mut tx, &body).await?;
+        transport::join(&mut tx, std::slice::from_ref(&id), &stops.route, Some(&stops)).await?;
+        changes.push("bus stop".into());
+    }
+    if body["removeTransportCharge"] == true {
+        allow(&user, &["Admin"])?;
+        let done = sqlx::query("UPDATE students SET transport_fee = 0 WHERE id::text = $1 AND transport_route_id IS NULL")
             .bind(&id)
-            .bind(optional(&body, "transportRouteId", 60)?)
             .execute(&mut *tx)
             .await?;
-        changes.push("bus route".into());
+        if done.rows_affected() == 0 {
+            return reject(StatusCode::CONFLICT, "Take the pupil off the bus route first.");
+        }
+        changes.push("transport charge removed".into());
+    }
+    if body.get("home").is_some() {
+        transport::set_home(&mut tx, &id, &body["home"]).await?;
+        changes.push("home".into());
     }
     if body.get("guardianIds").is_some() {
         sqlx::query("DELETE FROM student_guardians WHERE student_id::text = $1").bind(&id).execute(&mut *tx).await?;
@@ -313,8 +339,23 @@ pub async fn set_subject_teacher(
 ) -> Done {
     allow(&user, &["Admin"])?;
     let (grade, stream) = class(&state.db, &id).await?;
-    let subject = required(&body, "subject", 60)?;
+    let mut subject = required(&body, "subject", 60)?;
     let teacher = optional(&body, "teacherId", 40)?;
+    // A subject the class does not have yet has to be one KICD sets for its grade.
+    let (has,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM class_subjects WHERE grade = $1 AND stream = $2 AND lower(subject) = lower($3))",
+    )
+    .bind(grade)
+    .bind(&stream)
+    .bind(&subject)
+    .fetch_one(&state.db)
+    .await?;
+    if !has && !teacher.is_empty() {
+        let Some(official) = curriculum::subject(grade, &subject) else {
+            return reject(StatusCode::BAD_REQUEST, "KICD has no such subject for this grade.");
+        };
+        subject = official.to_owned();
+    }
     let mut tx = state.db.begin().await?;
     let name = if teacher.is_empty() {
         let (lessons,): (i64,) = sqlx::query_as(

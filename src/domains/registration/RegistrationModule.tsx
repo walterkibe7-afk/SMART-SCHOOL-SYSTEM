@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import { PlaceDraft, PlacePicker, noPlace, toPlace } from '../../components/ui/MapPin';
 import { Check, AlertTriangle, WifiOff } from 'lucide-react';
 import {
   AttendanceMark,
@@ -70,6 +71,7 @@ export const RegistrationModule: React.FC = () => {
   // --- TAB 1: ADMISSIONS ---
   const [admitName, setAdmitName] = useState('');
   const [admitGender, setAdmitGender] = useState<'' | 'M' | 'F'>('');
+  const [home, setHome] = useState<PlaceDraft>(noPlace);
   const [admitting, setAdmitting] = useState(false);
   const [admitGrade, setAdmitGrade] = useState<GradeLevel>(1);
   const [passedInterview, setPassedInterview] = useState(false);
@@ -98,12 +100,18 @@ export const RegistrationModule: React.FC = () => {
       setAdmitMessage({ type: 'err', text: 'Enter the student\'s full name and gender.' });
       return;
     }
+    const place = toPlace(home);
+    if (!place && (home.lat !== null || home.landmark.trim())) {
+      setAdmitMessage({ type: 'err', text: 'The home needs both a pin on the map and a landmark.' });
+      return;
+    }
     setAdmitting(true);
     const res = await admitStudent({
       name: admitName,
       gender: admitGender,
       grade: admitGrade,
       passedInterview,
+      home: place,
       overrideOverflow,
       forcedStream: overrideOverflow ? overflowStream : undefined,
     });
@@ -119,6 +127,7 @@ export const RegistrationModule: React.FC = () => {
     setAdmitName('');
     setAdmitGender('');
     setPassedInterview(false);
+    setHome(noPlace);
   };
 
   // --- TAB 2: STRICT CLASS RECORDS ---
@@ -265,7 +274,7 @@ export const RegistrationModule: React.FC = () => {
             <div>
               <h2 className="text-lg font-semibold text-[#0C1C33]">New student admission</h2>
               <p className="text-[13px] text-slate-600 mt-0.5">
-                Enter student name and grade only. Stream placement and admission number are assigned automatically.
+                Stream placement and admission number are assigned automatically.
               </p>
             </div>
 
@@ -306,6 +315,8 @@ export const RegistrationModule: React.FC = () => {
                 ))}
               </select>
             </Field>
+
+            <PlacePicker label="Home (optional, seen only by the office and the parents)" value={home} onChange={setHome} />
 
             <label className="flex items-start gap-3 p-3.5 bg-[#F6F7F9] border border-slate-200 rounded-lg cursor-pointer min-h-[48px]">
               <input

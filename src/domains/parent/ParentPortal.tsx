@@ -6,12 +6,17 @@ import {
   formatDateTimeEAT,
   formatKES,
   formatTimeEAT,
+  pinOf,
+  stopOf,
   useSchool,
 } from '../../data/schoolData';
 import { Button, PageHeader, StatusLabel, inputClass } from '../../components/ui';
 import { MARK_FILL } from '../teachers/schoolDay';
 import { CalendarList, comingUp } from '../calendar/CalendarList';
 import { ReportCard } from '../exams/ReportCard';
+import { TransportRequest } from './TransportRequest';
+import { BusPosition, useBusPositions } from '../../data/busPositions';
+import { LiveBus } from '../../components/ui/MapPin';
 
 const t = {
   title: 'Parent Portal', welcome: 'Welcome', classTeacher: 'Class teacher', none: 'Not assigned yet',
@@ -21,8 +26,9 @@ const t = {
   transport: 'School transport', noTransport: 'Your child does not use school transport.',
   noTrip: 'No trip has started yet today.', Morning: 'Morning, to school', Evening: 'Evening, to home',
   Waiting: 'Waiting for the bus', boarded: 'On the bus', school: 'Arrived at school', home: 'Dropped off', notRiding: 'Did not ride',
+  stop: 'Bus stop', eveningStop: 'evening', noStop: 'not chosen yet',
   bus: 'Bus', driver: 'Driver', leaves: 'Leaves at', refreshes: 'This updates by itself.',
-  fees: 'Fees', termFee: 'Term fee', forward: 'From last term', paid: 'Paid', balance: 'Balance', cleared: 'Fees are fully paid.',
+  fees: 'Fees', termFee: 'Term fee', busFee: 'Transport', forward: 'From last term', paid: 'Paid', balance: 'Balance', cleared: 'Fees are fully paid.',
   howToPay: 'Pay through the school office. Your balance changes once the payment is recorded.', receipts: 'Payments received',
   results: 'Report card', noResults: 'No results have been published yet.', upcoming: 'Coming up',
   note: 'Note to the class teacher', noteHint: 'Only the class teacher can read this.', send: 'Send note', sent: 'Sent.',
@@ -41,10 +47,17 @@ const Badge: React.FC<{ mark: keyof typeof MARK_FILL }> = ({ mark }) => (
   <span className={`px-2.5 py-1 rounded-md border text-[12px] font-semibold ${MARK_FILL[mark]}`}>{t[mark]}</span>
 );
 
-/** The steps of one trip, with the time each was reached. */
-const Ride: React.FC<{ trip: BusTrip; childId: string }> = ({ trip, childId }) => {
+/** Whether the child is still to be picked up or on the bus, which is when it can be followed. */
+const following = (trip: BusTrip, childId: string) =>
+  !trip.endedAt && trip.pupils.some((p) => p.studentId === childId && (p.status === 'Waiting' || p.status === 'On bus'));
+
+/** The steps of one trip, with the time each was reached, and the bus while it is on its way. */
+const Ride: React.FC<{ trip: BusTrip; childId: string; position: BusPosition | undefined }> = ({ trip, childId, position }) => {
+  const { state } = useSchool();
   const ride = trip.pupils.find((p) => p.studentId === childId);
   if (!ride) return null;
+  const stop = stopOf(state.students.find((s) => s.id === childId), state.routes, trip.shift);
+  const pin = stop && pinOf(stop);
   const steps = [
     { label: t.Waiting, at: trip.startedAt, done: true },
     { label: t.boarded, at: ride.boardedAt, done: Boolean(ride.boardedAt) },
@@ -65,6 +78,11 @@ const Ride: React.FC<{ trip: BusTrip; childId: string }> = ({ trip, childId }) =
             </li>
           ))}
         </ol>
+      )}
+      {following(trip, childId) && (
+        <div className="mt-4">
+          <LiveBus position={position} places={pin ? [pin] : []} />
+        </div>
       )}
     </div>
   );
@@ -126,6 +144,9 @@ export const ParentPortal: React.FC = () => {
   // The server has already kept only a parent's own children.
   const children = preview ? state.students.filter((s) => parent && s.guardianIds.includes(parent.id)) : state.students;
   const child = children.find((c) => c.id === selectedId) ?? children[0];
+
+  const onTheWay = state.trips.some((x) => x.date === today && child && following(x, child.id));
+  const positions = useBusPositions(onTheWay);
 
   const picker = preview && state.guardians.length > 0 && (
     <select aria-label="Preview as parent" value={parent?.id} onChange={(e) => setPreviewId(e.target.value)} className={inputClass}>
@@ -239,15 +260,20 @@ export const ParentPortal: React.FC = () => {
             {route && (
               <div className="text-sm text-slate-700 space-y-1">
                 <p className="font-semibold text-[#132A4A]">{route.name}</p>
+                <p>
+                  {t.stop}: {stopOf(child, state.routes, 'Morning')?.name ?? t.noStop}
+                  {child.eveningStopId && ` · ${t.eveningStop}: ${stopOf(child, state.routes, 'Evening')?.name}`}
+                </p>
                 <p>{t.leaves}: {route.morningDeparture} / {route.eveningDeparture}</p>
                 {bus && <p>{t.bus}: {bus.regNumber} · {t.driver}: {bus.driverName} (<a className="underline" href={`tel:${bus.driverPhone}`}>{bus.driverPhone}</a>)</p>}
               </div>
             )}
             {trips.length === 0 && <p className="text-sm text-slate-600">{t.noTrip}</p>}
-            {trips.map((x) => <Ride key={x.id} trip={x} childId={child.id} />)}
+            {trips.map((x) => <Ride key={x.id} trip={x} childId={child.id} position={positions.find((p) => p.tripId === x.id)} />)}
             <p className="text-[12px] text-slate-500">{t.refreshes}</p>
           </>
         )}
+        {!preview && <TransportRequest key={child.id} child={child} family={children} />}
       </Section>
 
       <Section title={t.fees}>
@@ -255,6 +281,7 @@ export const ParentPortal: React.FC = () => {
           {[
             ...(child.broughtForwardKES ? [[t.forward, child.broughtForwardKES, 'text-[#0C1C33]'] as const] : []),
             [t.termFee, child.termFeeKES, 'text-[#0C1C33]'],
+            ...(child.transportFeeKES ? [[t.busFee, child.transportFeeKES, 'text-[#0C1C33]'] as const] : []),
             [t.paid, child.feePaidKES, 'text-[#15803D]'],
             [t.balance, child.feeBalanceKES, child.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-[#15803D]'],
           ].map(([label, amount, colour]) => (

@@ -86,7 +86,7 @@ export const TimetableForm: React.FC<{ subjects: string[] }> = ({ subjects }) =>
             </Button>
           </fieldset>
           <p className="text-[13px] text-slate-600">
-            Every class in the chosen grades gets every paper, with a free teacher as supervisor. You can change supervisors afterwards.
+            Each class in the chosen grades gets the papers for the subjects it takes, with a free teacher as supervisor. You can change supervisors afterwards.
           </p>
           {error && <p role="alert" className="text-sm font-medium text-[#B91C1C]">{error}</p>}
           <div className="flex justify-end gap-2">

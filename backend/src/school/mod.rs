@@ -3,6 +3,7 @@
 
 pub mod dummy;
 mod calendar;
+mod curriculum;
 mod departments;
 mod exams;
 mod fees;
@@ -12,6 +13,8 @@ mod read;
 mod records;
 mod registers;
 mod results;
+pub mod tracking;
+mod transport;
 mod trips;
 mod write;
 
@@ -55,6 +58,13 @@ pub fn routes() -> Router<AppState> {
         .route("/api/trips", post(trips::start))
         .route("/api/trips/{id}/end", post(trips::end))
         .route("/api/trips/{id}/pupils/{student}", put(trips::mark))
+        .route("/api/trips/{id}/position", post(tracking::report))
+        .route("/api/bus-positions", get(tracking::positions))
+        .route("/api/routes/{id}/stops", post(transport::add_stop))
+        .route("/api/stops/{id}", put(transport::change_stop).delete(transport::remove_stop))
+        .route("/api/transport-requests", post(transport::request))
+        .route("/api/transport-requests/{id}/cancel", post(transport::cancel))
+        .route("/api/transport-requests/{id}/decide", post(transport::decide))
         .route("/api/parent-notes", post(parents::send_note))
         .route("/api/parent-notes/{id}/read", post(parents::read_note))
         .route("/api/records/{kind}", post(records::add))

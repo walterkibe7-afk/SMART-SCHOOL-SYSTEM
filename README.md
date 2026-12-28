@@ -72,7 +72,17 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 A parent sees only their own children: attendance by lesson, today's bus trips, fee balance and payments, and CAT and exam marks. They can send a note to the class teacher, and nobody else is shown it. The page refreshes every 30 seconds.
 
-Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. There is no GPS tracking. A pupil appears once an Admin or Registrar sets their bus route on **Students & Parents**.
+Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. While their child waits for the bus or rides it, the parent also sees it move on a map, which says when the bus was last seen if positions stop coming. No GPS tracker is connected yet: `-SimulateBus` pretends to drive the buses that have a trip running, for up to 10 minutes, to try the map. The newest position is kept in Redis, and a trail of one point every 30 seconds in PostgreSQL for 30 days. A pupil appears once their transport request is approved, or an Admin or Registrar sets their bus stop on **Students & Parents**.
+
+## School Transport
+
+- **Stops**: Every route has fixed stops. The Transport officer adds them under **Transport → Routes → Stops** and pins each on the map once. A family's own gate can be a private stop, which other parents never see. A stop in use cannot be removed.
+- **Office**: An Admin or Registrar chooses a pupil's stop on **Students & Parents**, which also sets the route. If a brother or sister already rides, their stop is offered. A stop is kept from term to term.
+- **Request**: A parent picks a stop from the list, a different evening stop on the same route if needed, and which of their children it is for. Nobody is asked for a pin.
+- **Approval**: The Transport officer decides under **Transport → Requests**. The route needs a bus with a free seat for every child on the request, so a family is never split.
+- **Home**: Optional. The Registrar can pin where a pupil lives when admitting them or later. The bus does not use it.
+- **Charge**: Joining a route adds its term fee to the pupil's fees, kept apart from the grade's fee. Each new term charges those still on a route. Leaving the bus keeps the term's charge until an Admin removes it. Pupils who were on a route before this was added are first charged next term.
+- **Privacy**: Homes are shown only to Admins, the Registrar and the child's own parent. The Transport officer sees which stop each pupil uses. The map pictures come from OpenStreetMap, which can see which area is viewed but not whose home it is.
 
 ## What Is Not Connected Yet
 

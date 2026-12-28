@@ -80,7 +80,9 @@ async fn log_request(State(state): State<AppState>, req: Request, next: Next) ->
         state.logger.log("error", "request_failed", json!({ "path": &path, "message": message }));
     }
     let status = response.status().as_u16();
-    if path != "/api/logs" || status >= 400 {
+    // These come every few seconds.
+    let frequent = path == "/api/logs" || path == "/api/bus-positions" || path.ends_with("/position");
+    if !frequent || status >= 400 {
         let level = match status {
             500.. => "error",
             400.. => "warn",

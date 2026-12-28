@@ -1,5 +1,6 @@
-// Subjects grouped into departments. A teacher belongs to the department of each subject they
-// teach, and exam supervisors are picked from the subject's department first.
+// Subjects grouped into departments, which the database does by itself when a subject first gets a
+// teacher. A teacher belongs to the department of each subject they teach, so often to several.
+// Exam supervisors are picked from the subject's department first.
 import React, { useState } from 'react';
 import { useSchool } from '../../data/schoolData';
 import { Button } from '../../components/ui';
@@ -17,6 +18,10 @@ export const DepartmentsTab: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <p className="text-[13px] text-slate-600">
+        Departments fill themselves from the subjects taught, and teachers join every department they teach in.
+        To group subjects your own way, remove a department and add your own.
+      </p>
       <RecordForm
         button="Add department"
         title="Add a department"

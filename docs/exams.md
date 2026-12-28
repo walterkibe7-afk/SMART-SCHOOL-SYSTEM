@@ -82,9 +82,18 @@ held to the same rules about time and leave.
 When an Admin approves leave, the teacher's papers in those days that have not started are given to someone
 else by the same rules.
 
-**Departments** are groups of subjects, set by an Admin on the **Teachers** screen. A subject is in one
-department at most. A teacher belongs to the department of every subject they teach, so there is no separate
-list of members to keep. Where most teachers teach many subjects, most belong to several departments and the
+**Subjects** follow KICD's curriculum designs (revised 2024), listed in `backend/src/school/curriculum.rs`.
+A class can only be given a subject KICD sets for its grade, and it sits papers only in the subjects it takes.
+The Pastoral Programme has a lesson but is not a learning area, so it has no papers. PE is not a subject of its
+own: it is part of Creative Activities (Grades 1 to 3) and Creative Arts (Grades 4 to 6). The number of lessons
+a week on the teaching timetable is not checked against KICD's.
+
+**Departments** are groups of subjects and make themselves: the first time a subject gets a teacher, the
+database puts it in Languages, Mathematics and Sciences, or Humanities and Arts by its name. A subject is in
+one department at most. A teacher belongs to the department of every subject they teach, so often to several,
+and there is no separate list of members to keep. An Admin can group subjects another way on the **Teachers**
+screen by removing a department and adding their own; subjects already placed are left where they are. A
+subject left without a department is placed again the next time it is given to a class. Where most teachers teach many subjects, most belong to several departments and the
 preference makes little difference. Changing departments does not change supervisors already picked.
 
 Papers added one at a time with **Add CAT or exam** get no supervisor.
@@ -112,7 +121,7 @@ The rules are in `backend/src/school/calendar.rs`.
 
 Everything is in PostgreSQL. The browser keeps none of it: every change goes to the server, and the screen
 reads the result back. Tables: `exams`, `exam_marks`, `exam_absences`,
-`result_publications`, `report_remarks` (`backend/migrations/0007`, `0010` and `0011`).
+`result_publications`, `report_remarks` (`backend/migrations/0007`, `0010` and `0011`; departments in `0013` and `0014`).
 
 Migration `0010` splits any older paper that covered a whole grade into one paper for each stream, keeping
 its marks.
@@ -143,7 +152,6 @@ app uses, so every rule above applies to it:
 - Now and then a pupil is absent.
 - CAT 1 is published for every class but the last two, left for you to publish.
 - Grades 1 to 3 already have their class teachers' remarks.
-- Three departments covering the subjects taught.
 - A calendar: this term, next year's Term 1, holidays, an exam week and two events.
 
 "Today" is the day the command is run (the next school day if the school is closed). The command refuses a

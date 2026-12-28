@@ -1,7 +1,7 @@
 //! Fills an empty made-up school with families, fees, marks, trips and stock, to try the app out.
 //! Everything goes through the same functions as the app's own requests, so every rule applies.
 
-use super::{calendar, departments, exams, fees, parents, payments, records, registers, results, today, trips, write};
+use super::{calendar, exams, fees, parents, payments, records, registers, results, today, trips, write};
 use crate::{
     auth::User,
     error::{Error, Result},
@@ -174,33 +174,12 @@ impl Loader {
         Ok(())
     }
 
-    /// Departments for the subjects the school teaches, set up before any timetable so that
-    /// supervisors are picked from them.
-    async fn departments(&self) -> Result<()> {
-        let taught: Vec<String> = sqlx::query_scalar("SELECT DISTINCT subject FROM class_subjects ORDER BY subject")
-            .fetch_all(&self.state.db)
-            .await?;
-        let group = |subject: &str| match subject {
-            "English" | "Kiswahili" => 0,
-            s if s.contains("Math") || s.contains("Science") || s.contains("Environment") || s == "Agriculture" => 1,
-            _ => 2,
-        };
-        for (n, name) in ["Languages", "Mathematics and Sciences", "Humanities and Arts"].into_iter().enumerate() {
-            let subjects: Vec<&String> = taught.iter().filter(|s| group(s) == n).collect();
-            if subjects.is_empty() {
-                continue;
-            }
-            let (state, user) = self.who();
-            let _ = departments::add(state, user, Json(json!({ "name": name, "subjects": subjects }))).await?;
-        }
-        Ok(())
-    }
-
     /// Exams as a school would have them part way through: a CAT finished two weeks ago, and an
     /// end of term exam with one day written (marks partly in), one today and one to come.
     async fn exams(&self, pupils: &[Pupil], day: NaiveDate) -> Result<()> {
         let subjects: Vec<String> = sqlx::query_scalar(
-            "SELECT subject FROM class_subjects GROUP BY subject ORDER BY count(*) DESC, subject LIMIT 6",
+            "SELECT subject FROM class_subjects WHERE subject <> 'Pastoral Programme'
+             GROUP BY subject ORDER BY count(*) DESC, subject LIMIT 6",
         )
         .fetch_all(&self.state.db)
         .await?;
@@ -334,20 +313,34 @@ impl Loader {
             ("Valley Road", ["Valley Stage", "Church", "Bridge"], "KDX 002B", "Driver Two (dummy)"),
             ("Hill View", ["Hill View Shops", "Clinic", "Water Tank"], "KDX 003C", "Driver Three (dummy)"),
         ];
-        let with_login: Vec<usize> = families.iter().take(LOGINS).flat_map(|f| f.children.clone()).collect();
         let until = (day + TimeDelta::days(200)).to_string();
         for (r, (name, stops, plate, driver)) in routes.iter().enumerate() {
-            let route = self.add("routes", json!({ "name": name, "stops": stops, "morningDeparture": "06:30",
+            let route = self.add("routes", json!({ "name": name, "stopNames": stops, "morningDeparture": "06:30",
                 "eveningDeparture": "16:15", "termFeeKES": 9000 + r * 1000 })).await?;
             let bus = self.add("buses", json!({ "regNumber": plate, "model": "Isuzu 33-seater", "capacity": 33,
                 "driverName": driver, "driverPhone": phone(900 + r), "conductorName": "",
                 "insuranceExpiry": until, "inspectionExpiry": until, "routeId": route })).await?;
+            // Close enough together to follow on one map.
+            sqlx::query("UPDATE route_stops SET lat = -1.26 - position * 0.008, lng = 36.78 + $2 * 0.02 + position * 0.004 WHERE route_id = $1")
+                .bind(&route)
+                .bind(r as f64)
+                .execute(&self.state.db)
+                .await?;
+            let places: Vec<String> = sqlx::query_scalar("SELECT id::text FROM route_stops WHERE route_id = $1 ORDER BY position")
+                .bind(&route)
+                .fetch_all(&self.state.db)
+                .await?;
             let mut riders = Vec::new();
-            for (i, pupil) in pupils.iter().enumerate() {
-                if i % 3 == r && (i % 9 < 3 || with_login.contains(&i)) {
+            // Brothers and sisters live together, so they share a stop. Every family with a login rides, and a third of the rest.
+            for (f, family) in families.iter().enumerate() {
+                if f % 3 != r || (f >= LOGINS && f % 9 >= 3) {
+                    continue;
+                }
+                for child in &family.children {
                     let (state, user) = self.who();
-                    write::update_student(state, user, Path(pupil.id.clone()), Json(json!({ "transportRouteId": route }))).await?;
-                    riders.push(&pupil.id);
+                    let stop = json!({ "stopId": places[f / 3 % places.len()] });
+                    write::update_student(state, user, Path(pupils[*child].id.clone()), Json(stop)).await?;
+                    riders.push(&pupils[*child].id);
                 }
             }
             // The third bus is left for you to start a trip with.
@@ -492,8 +485,7 @@ pub async fn load(state: AppState) -> std::result::Result<Vec<String>, String> {
     };
     let (used, real): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM guardians) OR EXISTS (SELECT 1 FROM payments) OR EXISTS (SELECT 1 FROM exams)
-                OR EXISTS (SELECT 1 FROM records) OR EXISTS (SELECT 1 FROM calendar_entries)
-                OR EXISTS (SELECT 1 FROM departments),
+                OR EXISTS (SELECT 1 FROM records) OR EXISTS (SELECT 1 FROM calendar_entries),
                 EXISTS (SELECT 1 FROM teachers WHERE email NOT LIKE '%@example.com')",
     )
     .fetch_one(&state.db)
@@ -530,7 +522,6 @@ pub async fn load(state: AppState) -> std::result::Result<Vec<String>, String> {
     let loader = Loader { state, user: User::on_server("dummy-data", "Dummy data", "Admin") };
     let logins = loader.people(&pupils, &families).await.map_err(explain)?;
     loader.fees(&pupils, &families).await.map_err(explain)?;
-    loader.departments().await.map_err(explain)?;
     loader.exams(&pupils, day).await.map_err(explain)?;
     loader.year_programme(day).await.map_err(explain)?;
     loader.attendance(&pupils, day).await.map_err(explain)?;

@@ -18,15 +18,19 @@ import {
   inputClass,
 } from '../../components/ui';
 import { RecordForm } from '../../components/ui/RecordForm';
+import { RequestsTab } from './RequestsTab';
+import { RouteStops } from './RouteStops';
 import { TripsTab } from './TripsTab';
 
-type Tab = 'buses' | 'routes' | 'trips';
+type Tab = 'buses' | 'routes' | 'requests' | 'trips';
 
 export const TransportDomain: React.FC = () => {
   const { state, addRecord, startTrip, updateBusExpiry } = useSchool();
   const [tripError, setTripError] = useState('');
   const [tab, setTab] = useState<Tab>('buses');
   const [tripOpen, setTripOpen] = useState(false);
+  const [stopsOf, setStopsOf] = useState('');
+  const openRoute = state.routes.find((r) => r.id === stopsOf);
   const [busId, setBusId] = useState('');
   const [shift, setShift] = useState<'Morning' | 'Evening'>('Morning');
 
@@ -62,7 +66,7 @@ export const TransportDomain: React.FC = () => {
               ]}
               onSave={(v) =>
                 addRecord('routes', {
-                  name: v.name, stops: v.stops.split(',').map((x) => x.trim()).filter(Boolean),
+                  name: v.name, stopNames: v.stops.split(',').map((x) => x.trim()).filter(Boolean),
                   morningDeparture: v.morningDeparture, eveningDeparture: v.eveningDeparture,
                   termFeeKES: Number(v.termFeeKES), assignedBusId: v.assignedBusId,
                 })
@@ -108,6 +112,7 @@ export const TransportDomain: React.FC = () => {
         tabs={[
           { id: 'buses', label: 'Buses & Drivers', count: state.buses.length },
           { id: 'routes', label: 'Routes', count: state.routes.length },
+          { id: 'requests', label: 'Requests', count: state.transportRequests.filter((r) => r.status === 'Pending').length },
           { id: 'trips', label: 'Trips', count: state.trips.filter((t) => !t.endedAt).length },
         ]}
         active={tab}
@@ -207,20 +212,26 @@ export const TransportDomain: React.FC = () => {
                     {formatKES(rt.termFeeKES)}/term
                   </span>
                 </div>
-                <p className="text-[13px] text-slate-600">{rt.stops.join(' → ')}</p>
+                <p className="text-[13px] text-slate-600">{rt.stops.map((s) => s.name).join(' → ')}</p>
                 <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-mono tabular-nums text-slate-600">
                   <span>AM {rt.morningDeparture} EAT</span>
                   <span>PM {rt.eveningDeparture} EAT</span>
                   <span>Bus {bus?.regNumber ?? 'not set'}</span>
                   <span>{studentsOnRoute} pupils</span>
                 </div>
+                <Button size="sm" variant="secondary" onClick={() => setStopsOf(rt.id)}>Stops</Button>
               </div>
             );
           })}
         </div>
       )}
 
+      {tab === 'requests' && <RequestsTab />}
       {tab === 'trips' && <TripsTab />}
+
+      <Modal open={Boolean(openRoute)} onClose={() => setStopsOf('')} title={`Stops · ${openRoute?.name ?? ''}`}>
+        {openRoute && <RouteStops route={openRoute} />}
+      </Modal>
 
       <Modal open={tripOpen} onClose={() => setTripOpen(false)} title="Start a bus trip">
         <div className="space-y-4">

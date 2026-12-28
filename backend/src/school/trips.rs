@@ -24,6 +24,7 @@ pub async fn start(
     allow(&user, &CREW)?;
     let shift = one_of(&body, "shift", &["Morning", "Evening"])?;
     let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM bus_positions WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
     let trip: Option<(String, String, String, String)> = sqlx::query_as(
         "INSERT INTO bus_trips (date, shift, bus_id, route_id, reg_number, route_name, driver_name)
          SELECT $2::text::date, $3, b.id::text, r.id::text, b.data->>'regNumber', r.data->>'name', b.data->>'driverName'

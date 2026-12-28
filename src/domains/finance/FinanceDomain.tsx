@@ -39,7 +39,7 @@ export const FinanceDomain: React.FC = () => {
   const [expAmount, setExpAmount] = useState('');
 
   const activeStudents = state.students.filter((s) => s.status === 'Active');
-  const totalTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.broughtForwardKES, 0);
+  const totalTarget = activeStudents.reduce((a, s) => a + s.termFeeKES + s.transportFeeKES + s.broughtForwardKES, 0);
   const totalCollected = activeStudents.reduce((a, s) => a + s.feePaidKES, 0);
   const totalArrears = activeStudents.reduce((a, s) => a + s.feeBalanceKES, 0);
   const unmatchedPayments = state.payments.filter((p) => p.status === 'Unmatched');
@@ -208,7 +208,7 @@ export const FinanceDomain: React.FC = () => {
                       <td className="py-3 px-4 font-mono tabular-nums text-[#132A4A] whitespace-nowrap">{s.admissionNumber}</td>
                       <td className="py-3 px-4 font-medium text-[#0C1C33] whitespace-nowrap">{s.name}</td>
                       <td className="py-3 px-4 text-slate-600 whitespace-nowrap">Grade {s.grade} {s.stream}</td>
-                      <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">{formatKES(s.termFeeKES + s.broughtForwardKES)}</td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-right whitespace-nowrap">{formatKES(s.termFeeKES + s.transportFeeKES + s.broughtForwardKES)}</td>
                       <td className="py-3 px-4 font-mono tabular-nums text-right text-[#15803D] whitespace-nowrap">{formatKES(s.feePaidKES)}</td>
                       <td className={`py-3 px-4 font-mono tabular-nums text-right font-semibold whitespace-nowrap ${s.feeBalanceKES >= 25000 ? 'text-[#B91C1C]' : s.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-slate-500'}`}>
                         {formatKES(s.feeBalanceKES)}

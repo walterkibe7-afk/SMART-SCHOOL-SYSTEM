@@ -23,9 +23,12 @@ SELECT coalesce(json_agg(json_build_object(
     'grade', s.grade, 'stream', s.stream, 'year', s.year, 'term', s.term, 'status', s.status,
     'dateAdmitted', s.date_admitted, 'passedInterview', true,
     'guardianIds', (SELECT coalesce(json_agg(g.guardian_id), '[]') FROM student_guardians g WHERE g.student_id = s.id),
-    'transportRouteId', s.transport_route_id, 'boardingStatus', s.boarding_status,
+    'transportRouteId', s.transport_route_id, 'stopId', s.stop_id, 'eveningStopId', s.evening_stop_id, 'boardingStatus', s.boarding_status,
     'healthNote', s.health_note, 'disciplineNote', s.discipline_note,
-    'termFeeKES', s.term_fee, 'feePaidKES', s.fee_paid, 'feeBalanceKES', greatest(s.term_fee + s.fee_brought_forward - s.fee_paid, 0),
+    'home', CASE WHEN s.home_lat IS NOT NULL THEN
+        json_build_object('lat', s.home_lat, 'lng', s.home_lng, 'landmark', s.home_landmark) END,
+    'termFeeKES', s.term_fee, 'transportFeeKES', s.transport_fee, 'feePaidKES', s.fee_paid,
+    'feeBalanceKES', greatest(s.term_fee + s.transport_fee + s.fee_brought_forward - s.fee_paid, 0),
     'broughtForwardKES', s.fee_brought_forward,
     'kemis', json_build_object('admissionNumber', s.admission_number, 'upi', s.kemis_upi,
         'status', s.kemis_status, 'dateRegistered', coalesce(s.kemis_date::text, ''), 'note', s.kemis_note)
@@ -173,6 +176,18 @@ SELECT coalesce(json_agg(json_build_object(
 ) ORDER BY t.started_at DESC), '[]')::text
 FROM bus_trips t WHERE t.date > ($1::text[])[1]::date - 30"#;
 
+const TRANSPORT_REQUESTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', q.id, 'studentIds', (SELECT coalesce(json_agg(p.student_id), '[]') FROM transport_request_pupils p WHERE p.request_id = q.id),
+    'routeId', q.route_id, 'stopId', q.stop_id, 'eveningStopId', q.evening_stop_id,
+    'status', q.status, 'reason', q.reason, 'requestedBy', q.requested_by, 'requestedAt', q.requested_at
+) ORDER BY q.requested_at DESC), '[]')::text FROM transport_requests q"#;
+
+const STOPS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', p.id, 'routeId', p.route_id, 'name', p.name, 'lat', p.lat, 'lng', p.lng, 'private', p.private
+) ORDER BY p.position), '[]')::text FROM route_stops p"#;
+
 const NOTES: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', n.id, 'studentId', n.student_id, 'studentName', s.name, 'guardianId', n.guardian_id,
@@ -215,7 +230,7 @@ fn linked(row: &Value, key: &str, ids: &[String]) -> bool {
 fn trim_student(student: &mut Value, role: &str) {
     let fees = matches!(role, "Admin" | "Registrar" | "Bursar" | "Parent");
     if !fees {
-        for key in ["termFeeKES", "feePaidKES", "feeBalanceKES", "broughtForwardKES"] {
+        for key in ["termFeeKES", "transportFeeKES", "feePaidKES", "feeBalanceKES", "broughtForwardKES"] {
             student[key] = json!(0);
         }
     }
@@ -227,6 +242,14 @@ fn trim_student(student: &mut Value, role: &str) {
     if !matches!(role, "Admin" | "Teacher") {
         student["healthNote"] = json!("");
         student["disciplineNote"] = json!("");
+    }
+    // Where a child lives is for the office and their parent. The bus crew only needs the stop.
+    if !matches!(role, "Admin" | "Registrar" | "Parent") {
+        student["home"] = Value::Null;
+        if role != "Transport officer" {
+            student["stopId"] = Value::Null;
+            student["eveningStopId"] = Value::Null;
+        }
     }
     if !matches!(role, "Admin" | "Registrar" | "Teacher" | "Bursar" | "Parent") {
         student["guardianIds"] = json!([]);
@@ -388,12 +411,27 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "Admin" | "Transport officer" | "Parent" => rows(db, TRIPS, Some(&day)).await?,
         _ => Vec::new(),
     };
+    let mut requests = match role {
+        "Admin" | "Transport officer" | "Parent" => rows(db, TRANSPORT_REQUESTS, None).await?,
+        _ => Vec::new(),
+    };
     // Between a parent and the class teacher: not even an Admin reads them here.
     let mut notes = match role {
         "Teacher" | "Parent" => rows(db, NOTES, None).await?,
         _ => Vec::new(),
     };
     let mut lists = records::visible(db, role).await?;
+    if let Some(routes) = lists.get_mut("routes").and_then(Value::as_array_mut).filter(|r| !r.is_empty()) {
+        let mut stops = rows(db, STOPS, None).await?;
+        if role == "Parent" {
+            // Another family's own gate is their home.
+            let own = |stop: &Value| students.iter().any(|s| s["stopId"] == stop["id"] || s["eveningStopId"] == stop["id"]);
+            stops.retain(|stop| stop["private"] != true || own(stop));
+        }
+        for route in routes {
+            route["stops"] = stops.iter().filter(|s| s["routeId"] == route["id"]).cloned().collect();
+        }
+    }
 
     // Whether an exam is sat by one of these classes.
     let sits = |e: &Value, classes: &[String]| match text(e, "stream") {
@@ -466,9 +504,13 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
                 t["note"] = json!("");
                 own
             });
+            requests.retain(|r| linked(r, "studentIds", &student_ids));
             let own_routes: Vec<String> = students.iter().map(|s| text(s, "transportRouteId").to_owned()).collect();
             if let Some(routes) = lists.get_mut("routes").and_then(Value::as_array_mut) {
-                routes.retain(|r| has(&own_routes, text(r, "id")));
+                // Every route can be asked for, but which bus runs it is for its riders.
+                for route in routes.iter_mut().filter(|r| !has(&own_routes, text(r, "id"))) {
+                    route["assignedBusId"] = json!("");
+                }
             }
             if let Some(buses) = lists.get_mut("buses").and_then(Value::as_array_mut) {
                 buses.retain_mut(|b| {
@@ -511,6 +553,7 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "reportRemarks": remarks,
         "termAttendance": attendance,
         "trips": trips,
+        "transportRequests": requests,
         "parentNotes": notes,
         "auditLogs": audit,
     });

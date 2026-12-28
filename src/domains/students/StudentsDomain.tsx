@@ -19,6 +19,8 @@ import {
   inputClass,
 } from '../../components/ui';
 import { RecordForm, toOptions } from '../../components/ui/RecordForm';
+import { BusStopField } from './BusStopField';
+import { HomeEditor } from './HomeEditor';
 
 type Tab = 'students' | 'guardians' | 'sms';
 
@@ -235,7 +237,7 @@ export const StudentsDomain: React.FC = () => {
                 <div><p className="text-[12px] text-slate-500">Guardian</p><p className="font-medium">{g?.name ?? '—'}</p><p className="font-mono text-[12px] text-slate-500">{g?.phone}</p></div>
                 <div><p className="text-[12px] text-slate-500">Transport</p><p className="font-medium">{rt?.name ?? 'Self drop-off'}</p></div>
                 {role !== 'Teacher' && (
-                  <div><p className="text-[12px] text-slate-500">Fee balance</p><p className="font-mono font-semibold text-[#B45309]">{formatKES(selectedStudent.feeBalanceKES)}</p></div>
+                  <div><p className="text-[12px] text-slate-500">Fee balance</p><p className="font-mono font-semibold text-[#B45309]">{formatKES(current.feeBalanceKES)}</p></div>
                 )}
                 <div><p className="text-[12px] text-slate-500">Health note</p><p>{selectedStudent.healthNote}</p></div>
               </div>
@@ -263,14 +265,18 @@ export const StudentsDomain: React.FC = () => {
                       ))}
                     </div>
                   </fieldset>
-                  <Field label="Bus route">
-                    <select value={current.transportRouteId ?? ''} onChange={(e) => assignStudent(current.id, { transportRouteId: e.target.value || null })} className={inputClass}>
-                      <option value="">Self drop-off</option>
-                      {state.routes.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
-                  </Field>
+                  <BusStopField student={current} />
                 </div>
               )}
+              {canManage && current.transportFeeKES > 0 && (
+                <div className="p-3 bg-[#F6F7F9] rounded-lg space-y-2">
+                  <p>This term's transport charge: {formatKES(current.transportFeeKES)}{!current.transportRouteId && '. It stays although the pupil has left the bus.'}</p>
+                  {role === 'Admin' && !current.transportRouteId && (
+                    <Button size="sm" variant="secondary" onClick={() => assignStudent(current.id, { removeTransportCharge: true })}>Remove charge</Button>
+                  )}
+                </div>
+              )}
+              {canManage && <HomeEditor key={current.id} student={current} />}
               {g && (
                 <Button
                   variant="primary"

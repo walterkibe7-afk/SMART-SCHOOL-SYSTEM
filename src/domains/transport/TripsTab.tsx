@@ -1,7 +1,9 @@
 // Today's bus trips. Whoever is on the bus marks each pupil, and their parent sees it at once.
 import React, { useState } from 'react';
-import { BusTrip, RideStatus, formatDateDDMMYYYY, formatTimeEAT, useSchool } from '../../data/schoolData';
+import { BusTrip, RideStatus, formatDateDDMMYYYY, formatTimeEAT, pinOf, stopOf, useSchool } from '../../data/schoolData';
 import { Button, Field, Modal, StatusLabel, inputClass } from '../../components/ui';
+import { LiveBus } from '../../components/ui/MapPin';
+import { useBusPositions } from '../../data/busPositions';
 
 const box = 'bg-white border border-slate-200 rounded-xl';
 
@@ -15,6 +17,18 @@ export const TripsTab: React.FC = () => {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const running = state.trips.filter((t) => !t.endedAt);
+  const positions = useBusPositions(running.length > 0);
+  /** The places the bus has still to reach. */
+  const ahead = (t: BusTrip) => {
+    const left = t.pupils
+      .filter((p) => p.status === 'Waiting' || (t.shift === 'Evening' && p.status === 'On bus'))
+      .map((p) => stopOf(state.students.find((s) => s.id === p.studentId), state.routes, t.shift)?.id);
+    return (state.routes.find((r) => r.id === t.routeId)?.stops ?? []).flatMap((stop) => {
+      const pupils = left.filter((id) => id === stop.id).length;
+      const pin = pinOf(stop);
+      return pupils && pin ? [{ ...pin, name: `${stop.name}: ${pupils} ${pupils === 1 ? 'pupil' : 'pupils'}` }] : [];
+    });
+  };
   const finished = state.trips.filter((t) => t.endedAt);
 
   const finish = async () => {
@@ -47,11 +61,17 @@ export const TripsTab: React.FC = () => {
               {t.shift === 'Morning' ? 'Arrived at school' : 'End trip'}
             </Button>
           </div>
+          <div className="p-4 border-b border-slate-200">
+            <LiveBus position={positions.find((p) => p.tripId === t.id)} places={ahead(t)} />
+          </div>
           <ul className="divide-y divide-slate-100">
             {t.pupils.map((p) => (
               <li key={p.studentId} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="text-sm font-medium text-[#0C1C33]">{p.studentName}</p>
+                  <p className="text-sm font-medium text-[#0C1C33]">
+                    {p.studentName}
+                    <span className="font-normal text-slate-600"> · {stopOf(state.students.find((s) => s.id === p.studentId), state.routes, t.shift)?.name ?? 'no stop'}</span>
+                  </p>
                   <StatusLabel severity={p.status === 'Dropped off' ? 'green' : p.status === 'Not riding' ? 'red' : 'amber'}>
                     {rideLabel(p.status, t.shift)}
                     {p.status === 'On bus' && p.boardedAt && ` since ${formatTimeEAT(p.boardedAt)}`}

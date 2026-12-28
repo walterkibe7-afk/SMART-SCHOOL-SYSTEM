@@ -1,7 +1,7 @@
 //! CATs, exams and exam day. A teacher marks only the subjects they teach, and records absences
 //! only for the papers they supervise. See `docs/exams.md`.
 
-use super::{calendar, allow, date, one_of, optional, own_records, record, required, time_of_day, today, fees};
+use super::{calendar, curriculum, allow, date, one_of, optional, own_records, record, required, time_of_day, today, fees};
 use crate::{
     auth::User,
     error::{reject, Result},
@@ -80,6 +80,22 @@ fn clock(value: &str) -> Result<String> {
     }
 }
 
+/// A class sits a paper only in a subject it takes, and nobody is examined in the Pastoral Programme.
+async fn takes(db: &mut PgConnection, grade: i32, stream: &str, subject: &str) -> Result<bool> {
+    if subject.eq_ignore_ascii_case(curriculum::PASTORAL) {
+        return Ok(false);
+    }
+    let (takes,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM class_subjects WHERE grade = $1 AND $2 IN ('', stream) AND lower(subject) = lower($3))",
+    )
+    .bind(grade)
+    .bind(stream)
+    .bind(subject)
+    .fetch_one(db)
+    .await?;
+    Ok(takes)
+}
+
 async fn must_teach(state: &AppState, user: &User, grade: i32, stream: &str, subject: &str) -> Result<()> {
     if user.role != "Teacher" {
         return Ok(());
@@ -135,11 +151,16 @@ pub async fn add(
     if busy {
         return reject(StatusCode::CONFLICT, "That class already has a paper at this date and time.");
     }
+    if !takes(&mut tx, grade as i32, &stream, &subject).await? {
+        return reject(StatusCode::BAD_REQUEST, "No chosen class sits a paper in that subject.");
+    }
     let (year, term) = fees::current(&state.db).await?;
     let ids: Vec<String> = sqlx::query_scalar(
         "INSERT INTO exams (name, kind, subject, grade, stream, date, time, venue, term, year)
          SELECT $1, $2, $3, $4, stream, $6::text::date, $7, $8, $9, $10 FROM streams
-         WHERE grade = $4 AND $5 IN ('', stream) ORDER BY stream RETURNING id::text",
+         WHERE grade = $4 AND $5 IN ('', stream) AND EXISTS (SELECT 1 FROM class_subjects c
+             WHERE c.grade = streams.grade AND c.stream = streams.stream AND lower(c.subject) = lower($3))
+         ORDER BY stream RETURNING id::text",
     )
     .bind(&name)
     .bind(&kind)
@@ -209,7 +230,7 @@ pub(super) async fn cover_leave(state: &AppState, leave: &str) -> Result<()> {
     Ok(())
 }
 
-/// A whole exam at once: every paper for every class of the chosen grades, or nothing at all.
+/// A whole exam at once: each paper for every class of the chosen grades that takes the subject, or nothing at all.
 /// Each gets a supervisor, as `pick_supervisor` says.
 pub async fn timetable(
     State(state): State<AppState>,
@@ -245,8 +266,14 @@ pub async fn timetable(
             .await?;
     let mut tx = state.db.begin().await?;
     sqlx::query(LOCK).execute(&mut *tx).await?;
+    let mut added = 0;
     for (day, time, subject) in &papers {
+        let mut sitting = 0;
         for (grade, stream) in &classes {
+            if !takes(&mut tx, *grade, stream, subject).await? {
+                continue;
+            }
+            sitting += 1;
             let (busy, twice): (bool, bool) = sqlx::query_as(
                 "SELECT EXISTS (SELECT 1 FROM exams WHERE grade = $1 AND stream = $2 AND date = $3::text::date AND time = $4),
                         EXISTS (SELECT 1 FROM exams WHERE grade = $1 AND stream = $2 AND lower(name) = lower($5)
@@ -286,9 +313,12 @@ pub async fn timetable(
             .await?;
             pick_supervisor(&mut tx, &id).await?;
         }
+        if sitting == 0 {
+            return reject(StatusCode::BAD_REQUEST, "No chosen class sits one of these subjects. Nothing was added.");
+        }
+        added += sitting;
     }
     tx.commit().await?;
-    let added = papers.len() * classes.len();
     record(&state, &user, "Exams", "Exam Timetable Added", &format!("{kind}: {name}, {added} papers")).await?;
     Ok((StatusCode::CREATED, Json(json!({ "added": added }))))
 }

@@ -18,10 +18,11 @@ import {
 } from '../../components/ui';
 import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 
+// A programme, not a learning area: it has lessons but no papers.
+const examined = (subject: string) => subject !== 'Pastoral Programme';
+
 type Tab = 'day' | 'marks' | 'calendar' | 'results' | 'report';
 
-// Used until subject teachers are assigned on the Teachers screen
-const SUBJECTS = ['Mathematics', 'English', 'Kiswahili', 'Science & Tech', 'Social Studies'];
 
 export const ExamsDomain: React.FC = () => {
   const { state, role, today, activeTeacherId, canAccessClass, addRecord } = useSchool();
@@ -45,11 +46,11 @@ export const ExamsDomain: React.FC = () => {
     ...taught.map((x) => x.subject),
     ...(role !== 'Teacher' || leadsClass ? examsHere.map((e) => e.subject) : []),
   ];
-  const subjects = names.length > 0 || role === 'Teacher' ? [...new Set(names)] : SUBJECTS;
+  const subjects = [...new Set(names)].filter(examined);
   const subject = subjects.includes(selectedSubject) ? selectedSubject : subjects[0] ?? '';
   const subjectTeacher = taught.find((x) => x.subject === subject);
-  const allSubjects = [...new Set(state.classSubjects.map((x) => x.subject))].sort();
-  const mine = state.classSubjects.filter((x) => x.teacherId === activeTeacherId);
+  const allSubjects = [...new Set(state.classSubjects.map((x) => x.subject))].filter(examined).sort();
+  const mine = state.classSubjects.filter((x) => x.teacherId === activeTeacherId && examined(x.subject));
 
   // Marks belong to one CAT or exam, and can be entered from its day on
   const sittings = examsHere.filter((e) => e.subject.toLowerCase() === subject.toLowerCase() && e.date <= today);
@@ -74,7 +75,7 @@ export const ExamsDomain: React.FC = () => {
         domain="exams"
         action={
           <>
-          {(role === 'Admin' || role === 'Exams officer') && <TimetableForm subjects={allSubjects.length > 0 ? allSubjects : SUBJECTS} />}
+          {(role === 'Admin' || role === 'Exams officer') && <TimetableForm subjects={allSubjects} />}
           <RecordForm
             button="Add CAT or exam"
             title="Add a CAT or exam"
@@ -84,7 +85,7 @@ export const ExamsDomain: React.FC = () => {
               ...(role === 'Teacher'
                 ? [{ name: 'taught', label: 'Class and subject', type: 'select' as const, options: mine.map((x) => ({ value: `${x.grade}|${x.stream}|${x.subject}`, label: `Grade ${x.grade} ${x.stream}, ${x.subject}` })) }]
                 : [
-                    { name: 'subject', label: 'Subject', type: 'select' as const, options: toOptions(allSubjects.length > 0 ? allSubjects : SUBJECTS) },
+                    { name: 'subject', label: 'Subject', type: 'select' as const, options: toOptions(allSubjects) },
                     { name: 'grade', label: 'Grade', type: 'select' as const, options: toOptions([1, 2, 3, 4, 5, 6]) },
                     { name: 'stream', label: 'Stream (both if left empty)', type: 'select' as const, optional: true, options: toOptions(['Blue', 'Yellow']) },
                   ]),

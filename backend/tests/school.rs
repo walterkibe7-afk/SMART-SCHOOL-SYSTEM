@@ -80,6 +80,25 @@ async fn sign_in(app: &Router, db: &PgPool, username: &str, role: &str) -> Strin
     send(app, "POST", "/api/auth/login", "", body).await.2
 }
 
+/// Gives a class a subject, taught by nobody in particular.
+async fn takes(db: &PgPool, grade: i32, stream: &str, subject: &str) {
+    let (teacher,): (String,) = sqlx::query_as(
+        "INSERT INTO teachers (staff_number, name, role_title) VALUES (gen_random_uuid()::text, 'Any', 'Teacher')
+         RETURNING id::text",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO class_subjects (grade, stream, subject, teacher_id) VALUES ($1, $2, $3, $4::uuid)")
+        .bind(grade)
+        .bind(stream)
+        .bind(subject)
+        .bind(teacher)
+        .execute(db)
+        .await
+        .unwrap();
+}
+
 struct School {
     app: Router,
     db: PgPool,
@@ -103,8 +122,13 @@ async fn school(date: &str) -> School {
     let teacher_id = body["id"].as_str().unwrap().to_owned();
 
     let subject = format!("Science {n}");
-    let body = json!({ "subject": subject, "teacherId": teacher_id });
-    assert_eq!(send(&app, "PUT", "/api/streams/g5-blue/subjects", &admin, body).await.0, 204);
+    // A made-up subject keeps tests apart. It goes in directly, as the API only takes KICD's.
+    sqlx::query("INSERT INTO class_subjects (grade, stream, subject, teacher_id) VALUES (5, 'Blue', $1, $2::uuid)")
+        .bind(&subject)
+        .bind(&teacher_id)
+        .execute(&db)
+        .await
+        .unwrap();
 
     // Tests share one database, so look for a free time for the class.
     let mut lesson = String::new();
@@ -567,7 +591,7 @@ async fn a_parent_follows_only_their_own_child_on_the_bus() {
     let (child, other) = (s.pupil().await, s.pupil().await);
     let parent = parent_of(&s, &child).await;
     let crew = sign_in(&s.app, &s.db, &format!("bus{}@test.local", unique()), "Transport officer").await;
-    let route = json!({ "name": "Ridge", "stops": ["Gate"], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 100 });
+    let route = json!({ "name": "Ridge", "stopNames": ["Gate"], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 100 });
     let route = send(&s.app, "POST", "/api/records/routes", &crew, route).await.1["id"].as_str().unwrap().to_owned();
     let bus = json!({ "regNumber": "KDA 1A", "model": "Isuzu", "capacity": 30, "driverName": "D", "driverPhone": "07",
         "insuranceExpiry": "2027-01-01", "inspectionExpiry": "2027-01-01", "routeId": route });
@@ -606,6 +630,216 @@ async fn a_parent_follows_only_their_own_child_on_the_bus() {
     assert_eq!(send(&s.app, "PUT", &own, &crew, mark("On bus")).await.0, 409);
     let pupil = s.get(&parent).await["trips"][0]["pupils"][0].clone();
     assert!(!pupil["boardedAt"].is_null() && !pupil["droppedAt"].is_null());
+}
+
+/// A route costing 9,000 a term, with a bus of so many seats.
+async fn route_with_bus(s: &School, crew: &str, seats: i32) -> String {
+    let route = json!({ "name": "Valley", "stopNames": ["Gate", "Clinic"], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 9000 });
+    let route = send(&s.app, "POST", "/api/records/routes", crew, route).await.1["id"].as_str().unwrap().to_owned();
+    let bus = json!({ "regNumber": "KDB 1B", "model": "Isuzu", "capacity": seats, "driverName": "D", "driverPhone": "07",
+        "insuranceExpiry": "2027-01-01", "inspectionExpiry": "2027-01-01", "routeId": route });
+    assert_eq!(send(&s.app, "POST", "/api/records/buses", crew, bus).await.0, 201);
+    route
+}
+
+/// The route's stops, by name.
+async fn stop_named(s: &School, cookie: &str, route: &str, name: &str) -> String {
+    let all = s.get(cookie).await;
+    let stops = find(&all["routes"], "id", route).unwrap()["stops"].clone();
+    find(&stops, "name", name).unwrap()["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
+    let s = school(MONDAY).await;
+    let (one, two, other) = (s.pupil().await, s.pupil().await, s.pupil().await);
+    let phone = phone();
+    let body = json!({ "name": "A Parent", "relationship": "Mother", "phone": phone, "studentIds": [one, two] });
+    assert_eq!(send(&s.app, "POST", "/api/guardians", &s.admin, body).await.0, 201);
+    let parent = sign_in(&s.app, &s.db, &phone, "Parent").await;
+    let stranger = parent_of(&s, &other).await;
+    let crew = sign_in(&s.app, &s.db, &format!("crew{}@test.local", unique()), "Transport officer").await;
+    let small = route_with_bus(&s, &crew, 1).await;
+    let route = route_with_bus(&s, &crew, 2).await;
+    let (gate, clinic) = (stop_named(&s, &parent, &route, "Gate").await, stop_named(&s, &parent, &route, "Clinic").await);
+    let elsewhere = stop_named(&s, &parent, &small, "Gate").await;
+    let uri = "/api/transport-requests";
+    let ask = async |cookie: &str, ids: Value, stop: &str, evening: Value| {
+        let body = json!({ "studentIds": ids, "stopId": stop, "eveningStopId": evening });
+        let (status, body, _) = send(&s.app, "POST", uri, cookie, body).await;
+        (status, body["id"].as_str().unwrap_or("").to_owned())
+    };
+    let decide = async |id: &str, body: Value| send(&s.app, "POST", &format!("{uri}/{id}/decide"), &crew, body).await.0;
+    let yes = json!({ "decision": "Approved" });
+    let child = async |id: &str| find(&s.get(&s.admin).await["students"], "id", id).unwrap().clone();
+    let before = child(&one).await["feeBalanceKES"].as_f64().unwrap();
+
+    assert_eq!(ask(&stranger, json!([one]), &gate, Value::Null).await.0, 403);
+    assert_eq!(ask(&parent, json!([one, other]), &gate, Value::Null).await.0, 403);
+    assert_eq!(ask(&crew, json!([one]), &gate, Value::Null).await.0, 403);
+    assert_eq!(ask(&parent, json!([]), &gate, Value::Null).await.0, 400);
+    assert_eq!(ask(&parent, json!([one]), "nowhere", Value::Null).await.0, 400);
+    assert_eq!(ask(&parent, json!([one]), &gate, json!(elsewhere)).await.0, 400);
+
+    // One seat is not enough for two, and neither child is left on the bus alone.
+    let (status, id) = ask(&parent, json!([one, two]), &elsewhere, Value::Null).await;
+    assert_eq!(status, 201);
+    assert_eq!(ask(&parent, json!([two]), &gate, Value::Null).await.0, 409);
+    assert_eq!(decide(&id, yes.clone()).await, 409);
+    assert!(child(&one).await["transportRouteId"].is_null());
+    let cancel = format!("{uri}/{id}/cancel");
+    assert_eq!(send(&s.app, "POST", &cancel, &stranger, json!({})).await.0, 404);
+    assert_eq!(send(&s.app, "POST", &cancel, &parent, json!({})).await.0, 204);
+
+    let (_, id) = ask(&parent, json!([one, two]), &gate, json!(clinic)).await;
+    assert_eq!(child(&one).await["feeBalanceKES"].as_f64(), Some(before));
+    assert_eq!(s.get(&stranger).await["transportRequests"], json!([]));
+    assert_eq!(decide(&id, json!({ "decision": "Declined" })).await, 400);
+    assert_eq!(send(&s.app, "POST", &format!("{uri}/{id}/decide"), &parent, yes.clone()).await.0, 403);
+    assert_eq!(decide(&id, yes.clone()).await, 204);
+    assert_eq!(decide(&id, yes.clone()).await, 409);
+    for id in [&one, &two] {
+        let pupil = child(id).await;
+        assert_eq!((&pupil["stopId"], &pupil["eveningStopId"]), (&json!(gate), &json!(clinic)));
+        assert_eq!(pupil["transportFeeKES"].as_f64(), Some(9000.0));
+    }
+
+    // Another stop on the same route takes no seat and adds no charge.
+    let (_, id) = ask(&parent, json!([one]), &clinic, Value::Null).await;
+    assert_eq!(decide(&id, yes).await, 204);
+    let pupil = child(&one).await;
+    assert_eq!((&pupil["stopId"], &pupil["eveningStopId"]), (&json!(clinic), &Value::Null));
+    assert_eq!(pupil["feeBalanceKES"].as_f64(), Some(before + 9000.0));
+    // The office is held to the seats too.
+    let uri = format!("/api/students/{other}");
+    assert_eq!(send(&s.app, "PATCH", &uri, &s.admin, json!({ "stopId": gate })).await.0, 409);
+}
+
+#[tokio::test]
+async fn stops_are_kept_by_the_crew_and_a_private_one_reaches_only_its_family() {
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let (parent, stranger) = (parent_of(&s, &child).await, parent_of(&s, &other).await);
+    let crew = sign_in(&s.app, &s.db, &format!("crew{}@test.local", unique()), "Transport officer").await;
+    let route = route_with_bus(&s, &crew, 5).await;
+    let add = format!("/api/routes/{route}/stops");
+    let gate = json!({ "name": "Purple gate", "lat": -1.25, "lng": 36.75, "private": true });
+    assert_eq!(send(&s.app, "POST", &add, &parent, gate.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", "/api/routes/nowhere/stops", &crew, gate.clone()).await.0, 404);
+    assert_eq!(send(&s.app, "POST", &add, &crew, json!({ "name": "gate" })).await.0, 409);
+    assert_eq!(send(&s.app, "POST", &add, &crew, json!({ "name": "London", "lat": 51.5, "lng": 0 })).await.0, 400);
+    let (status, stop, _) = send(&s.app, "POST", &add, &crew, gate).await;
+    assert_eq!(status, 201);
+    let stop = stop["id"].as_str().unwrap().to_owned();
+    let uri = format!("/api/stops/{stop}");
+
+    // Nobody can ask for it, and once the office has put a child there only their parent learns of it.
+    let ask = json!({ "studentIds": [other], "stopId": stop });
+    assert_eq!(send(&s.app, "POST", "/api/transport-requests", &stranger, ask).await.0, 400);
+    let body = json!({ "stopId": stop });
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{child}"), &s.admin, body).await.0, 204);
+    assert!(s.get(&parent).await.to_string().contains("Purple gate"));
+    assert!(s.get(&crew).await.to_string().contains("Purple gate"));
+    assert!(!s.get(&s.admin).await["auditLogs"].to_string().contains("Purple gate"));
+    for cookie in [&stranger, &s.teacher] {
+        let seen = s.get(cookie).await.to_string();
+        assert!(!seen.contains("Purple gate") && !seen.contains(&stop));
+    }
+
+    // A stop in use stays. Leaving the route gives it up.
+    assert_eq!(send(&s.app, "DELETE", &uri, &crew, Value::Null).await.0, 409);
+    let moved = json!({ "name": "Blue gate", "lat": -1.26, "lng": 36.75, "private": true });
+    assert_eq!(send(&s.app, "PUT", &uri, &crew, moved).await.0, 204);
+    assert!(s.get(&parent).await.to_string().contains("Blue gate"));
+    let off = json!({ "transportRouteId": null });
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{child}"), &s.admin, off).await.0, 204);
+    assert_eq!(send(&s.app, "DELETE", &uri, &parent, Value::Null).await.0, 403);
+    assert_eq!(send(&s.app, "DELETE", &uri, &crew, Value::Null).await.0, 204);
+    assert_eq!(send(&s.app, "DELETE", &uri, &crew, Value::Null).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_bus_is_followed_only_while_the_child_waits_or_rides() {
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let (parent, stranger) = (parent_of(&s, &child).await, parent_of(&s, &other).await);
+    let crew = sign_in(&s.app, &s.db, &format!("crew{}@test.local", unique()), "Transport officer").await;
+    let route = route_with_bus(&s, &crew, 5).await;
+    let body = json!({ "transportRouteId": route });
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{child}"), &s.admin, body).await.0, 204);
+    let bus = find(&s.get(&crew).await["routes"], "id", &route).unwrap()["assignedBusId"].clone();
+    let trip = send(&s.app, "POST", "/api/trips", &crew, json!({ "busId": bus, "shift": "Evening" })).await.1;
+    let id = trip["id"].as_str().unwrap().to_owned();
+    let trip = format!("/api/trips/{id}");
+    let follow = async |cookie: &str| {
+        let (status, all, _) = send(&s.app, "GET", "/api/bus-positions", cookie, Value::Null).await;
+        (status, all.as_array().and_then(|a| a.iter().find(|p| p["tripId"] == id.as_str()).cloned()))
+    };
+    let report = async |cookie: &str, lat: f64| {
+        send(&s.app, "POST", &format!("{trip}/position"), cookie, json!({ "lat": lat, "lng": 36.8 })).await.0
+    };
+
+    assert_eq!(follow(&parent).await, (200, None));
+    assert_eq!(report(&parent, -1.25).await, 403);
+    assert_eq!(report(&crew, 51.0).await, 400);
+    assert_eq!(report(&crew, -1.25).await, 204);
+    assert_eq!(report(&crew, -1.26).await, 204);
+    // The newest replaces the last, and the trail keeps one point in 30 seconds.
+    let seen = follow(&parent).await.1.unwrap();
+    assert_eq!(seen["lat"], -1.26);
+    assert!(seen["secondsAgo"].as_i64().unwrap() < 30);
+    let (trail,): (i64,) = sqlx::query_as("SELECT count(*) FROM bus_positions WHERE trip_id::text = $1")
+        .bind(&id).fetch_one(&s.db).await.unwrap();
+    assert_eq!(trail, 1);
+    assert!(follow(&crew).await.1.is_some());
+    assert_eq!(follow(&stranger).await, (200, None));
+    assert_eq!(follow(&s.teacher).await.0, 403);
+
+    // Once the child is home, their parent stops seeing the bus. The crew still does, until the trip ends.
+    let own = format!("{trip}/pupils/{child}");
+    assert_eq!(send(&s.app, "PUT", &own, &crew, json!({ "status": "On bus" })).await.0, 204);
+    assert!(follow(&parent).await.1.is_some());
+    assert_eq!(send(&s.app, "PUT", &own, &crew, json!({ "status": "Dropped off" })).await.0, 204);
+    assert_eq!(follow(&parent).await, (200, None));
+    assert!(follow(&crew).await.1.is_some());
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/end"), &crew, json!({})).await.0, 204);
+    assert_eq!(follow(&crew).await.1, None);
+    assert_eq!(report(&crew, -1.27).await, 409);
+}
+
+#[tokio::test]
+async fn the_office_records_a_home_and_leaving_the_bus_keeps_the_charge() {
+    let s = school(MONDAY).await;
+    let n = unique();
+    let registrar = sign_in(&s.app, &s.db, &format!("reg{n}@test.local"), "Registrar").await;
+    let crew = sign_in(&s.app, &s.db, &format!("crew{n}@test.local"), "Transport officer").await;
+    let bursar = sign_in(&s.app, &s.db, &format!("bur{n}@test.local"), "Bursar").await;
+    let child = s.pupil().await;
+    let uri = format!("/api/students/{child}");
+    let patch = async |cookie: &str, body: Value| send(&s.app, "PATCH", &uri, cookie, body).await.0;
+    let seen = async |cookie: &str| find(&s.get(cookie).await["students"], "id", &child).unwrap().clone();
+
+    assert_eq!(patch(&registrar, json!({ "home": { "lat": -1.2, "lng": 36.7, "landmark": "" } })).await, 400);
+    assert_eq!(patch(&registrar, json!({ "home": { "lat": -1.2, "lng": 36.7, "landmark": "Blue shop" } })).await, 204);
+    assert_eq!(seen(&registrar).await["home"]["landmark"], "Blue shop");
+    // The bus crew only ever needs the stop.
+    for cookie in [&crew, &bursar, &s.teacher] {
+        assert!(seen(cookie).await["home"].is_null());
+    }
+    let route = route_with_bus(&s, &crew, 5).await;
+    assert_eq!(patch(&registrar, json!({ "transportRouteId": "nowhere" })).await, 404);
+    assert_eq!(patch(&registrar, json!({ "transportRouteId": route })).await, 204);
+    assert!(seen(&crew).await["home"].is_null());
+    assert_eq!(seen(&crew).await["transportFeeKES"], 0);
+    assert_eq!(seen(&bursar).await["transportFeeKES"].as_f64(), Some(9000.0));
+
+    let undo = json!({ "removeTransportCharge": true });
+    assert_eq!(patch(&s.admin, undo.clone()).await, 409);
+    assert_eq!(patch(&registrar, json!({ "transportRouteId": null })).await, 204);
+    assert_eq!(seen(&bursar).await["transportFeeKES"].as_f64(), Some(9000.0));
+    assert_eq!(patch(&registrar, undo.clone()).await, 403);
+    assert_eq!(patch(&s.admin, undo).await, 204);
+    assert_eq!(seen(&bursar).await["transportFeeKES"].as_f64(), Some(0.0));
 }
 
 #[tokio::test]
@@ -743,11 +977,33 @@ async fn supervisors_come_from_the_department_and_never_from_leave() {
         assert_eq!(send(&app, "PUT", &format!("/api/streams/{stream}/subjects"), &admin, body).await.0, 204);
         ids.push(id);
     }
-    let languages = json!({ "name": "Languages", "subjects": ["English", "Kiswahili"] });
-    assert_eq!(send(&app, "POST", "/api/departments", &admin, languages.clone()).await.0, 201);
-    assert_eq!(send(&app, "POST", "/api/departments", &admin, languages).await.0, 409);
+    // Departments made themselves as the subjects got teachers. One teacher can be in several.
+    let placed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.subject, d.name FROM department_subjects s JOIN departments d ON d.id = s.department_id
+         WHERE s.subject IN ('English', 'Kiswahili', 'Mathematics')",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(placed.len(), 3);
+    for (subject, department) in placed {
+        let expected = if subject == "Mathematics" { "Mathematics and Sciences" } else { "Languages" };
+        assert_eq!(department, expected, "{subject}");
+    }
+    // A subject stays in one department, and a new one is placed by itself.
     let other = json!({ "name": "Other", "subjects": ["english"] });
     assert_eq!(send(&app, "POST", "/api/departments", &admin, other).await.0, 409);
+    let music = json!({ "subject": "Music", "teacherId": ids[0] });
+    assert_eq!(send(&app, "PUT", "/api/streams/g5-blue/subjects", &admin, music).await.0, 400);
+    let music = json!({ "subject": "creative arts", "teacherId": ids[0] });
+    assert_eq!(send(&app, "PUT", "/api/streams/g5-blue/subjects", &admin, music).await.0, 204);
+    let (department,): (String,) = sqlx::query_as(
+        "SELECT d.name FROM department_subjects s JOIN departments d ON d.id = s.department_id WHERE s.subject = 'Creative Arts'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(department, "Humanities and Arts");
 
     let add = |date: &str| {
         let body = json!({ "name": format!("CAT {date}"), "kind": "CAT", "grades": [4],
@@ -816,6 +1072,7 @@ async fn exams_keep_to_the_school_calendar() {
         let (app, cookie) = (app.clone(), cookie.to_owned());
         async move { send(&app, "POST", "/api/calendar", &cookie, body).await }
     };
+    takes(&db, 4, "Blue", "English").await;
     let term = entry("Term", "Term 3", "2026-09-01", "2026-12-30");
     assert_eq!(add(&officer, term.clone()).await.0, 403);
     assert_eq!(add(&admin, term.clone()).await.0, 201);
@@ -864,6 +1121,16 @@ async fn an_exam_timetable_covers_every_class_or_adds_nothing() {
     let body = |papers: Value| json!({ "name": "End of term", "kind": "Exam", "grades": [4, 5], "papers": papers });
     let paper = |date: &str, time: &str, subject: &str| json!({ "date": date, "time": time, "subject": subject });
     let add = |papers: Value| send(&app, "POST", "/api/exam-timetable", &admin, body(papers));
+    for (grade, stream) in [(4, "Blue"), (4, "Yellow"), (5, "Blue"), (5, "Yellow")] {
+        takes(&db, grade, stream, "English").await;
+        takes(&db, grade, stream, "Kiswahili").await;
+        takes(&db, grade, stream, "Pastoral Programme").await;
+    }
+    takes(&db, 4, "Blue", "Agriculture").await;
+    // Nobody is examined in the Pastoral Programme, and a subject no class takes has no paper.
+    for subject in ["Pastoral Programme", "French"] {
+        assert_eq!(add(json!([paper(TUESDAY, "14:00", subject)])).await.0, 400, "{subject}");
+    }
 
     let clash = json!([paper(TUESDAY, "08:00", "English"), paper(TUESDAY, "08:00", "Kiswahili")]);
     assert_eq!(add(clash).await.0, 409);
@@ -875,6 +1142,10 @@ async fn an_exam_timetable_covers_every_class_or_adds_nothing() {
     let (status, added, _) = add(good.clone()).await;
     assert_eq!((status, &added["added"]), (201, &json!(8)));
     assert_eq!(add(good).await.0, 409);
+    // Only the classes that take a subject sit it.
+    let (status, added, _) = add(json!([paper(TUESDAY, "14:00", "Agriculture")])).await;
+    assert_eq!((status, &added["added"]), (201, &json!(1)));
+    sqlx::query("DELETE FROM exams WHERE subject = 'Agriculture'").execute(&db).await.unwrap();
 
     // Results reach a parent only once submitted and published, with the class teacher's remark.
     let pupil = json!({ "name": "Pupil", "gender": "F", "grade": 4, "passedInterview": true });
@@ -974,6 +1245,16 @@ async fn fees_and_the_term_are_changed_by_an_admin_and_debts_carry_over() {
     fee["mealsKES"] = json!(-1);
     assert_eq!(send(&app, "PUT", "/api/fees/1", &admin, fee).await.0, 400);
 
+    // Transport is carried over with the rest. A rider is charged again, and a pupil who left is not.
+    let route = json!({ "name": "R", "stopNames": [], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 5000 });
+    let route = send(&app, "POST", "/api/records/routes", &admin, route).await.1["id"].as_str().unwrap().to_owned();
+    for pupil in &pupils {
+        let uri = format!("/api/students/{}", pupil["id"].as_str().unwrap());
+        assert_eq!(send(&app, "PATCH", &uri, &admin, json!({ "transportRouteId": route })).await.0, 204);
+    }
+    let left = format!("/api/students/{}", pupils[1]["id"].as_str().unwrap());
+    assert_eq!(send(&app, "PATCH", &left, &admin, json!({ "transportRouteId": null })).await.0, 204);
+
     let next = json!({ "year": 2027, "term": "Term 1" });
     assert_eq!(send(&app, "POST", "/api/term", &bursar, next.clone()).await.0, 403);
     assert_eq!(send(&app, "POST", "/api/term", &admin, next.clone()).await.0, 204);
@@ -981,8 +1262,8 @@ async fn fees_and_the_term_are_changed_by_an_admin_and_debts_carry_over() {
     let all = read().await;
     assert_eq!((all["year"].as_i64(), all["term"].as_str()), (Some(2027), Some("Term 1")));
     let numbers = |i: usize| ["broughtForwardKES", "feePaidKES", "feeBalanceKES"].map(|k| row(&all, i)[k].as_f64().unwrap());
-    assert_eq!(numbers(0), [8_000.0, 0.0, 46_000.0]);
-    assert_eq!(numbers(1), [-2_000.0, 0.0, 36_000.0]);
+    assert_eq!(numbers(0), [13_000.0, 0.0, 56_000.0]);
+    assert_eq!(numbers(1), [3_000.0, 0.0, 41_000.0]);
 }
 
 #[tokio::test]

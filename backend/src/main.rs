@@ -143,29 +143,36 @@ async fn account_command(command: &str) -> Result<(), String> {
         }
         // Families, fees, marks, attendance, trips and stock for a made-up school. Prints the parent logins.
         "dummy-data" => {
-            if secure_cookie() {
-                return Err("Not on a live server.".into());
-            }
-            let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
-            let logger = Logger::new(std::env::temp_dir().join("school-api-dummy")).map_err(|e| e.to_string())?;
-            let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
-            let state = AppState {
-                database: ping.clone(),
-                cache: ping,
-                logger: Arc::new(logger),
-                db: database().await?,
-                redis: redis::Client::open(redis_url).map_err(|e| e.to_string())?,
-                secure_cookie: false,
-                school_date: school_date(),
-                school_time: school_time(),
-            };
+            let state = test_state().await?;
             for line in school_api::school::dummy::load(state).await? {
                 println!("{line}");
             }
             Ok(())
         }
-        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts, dummy-data".into()),
+        // Moves the buses that are on the road, to try out the live map.
+        "simulate-bus" => school_api::school::tracking::simulate(test_state().await?).await,
+        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts, dummy-data, simulate-bus".into()),
     }
+}
+
+/// For commands that make things up, which a live server refuses.
+async fn test_state() -> Result<AppState, String> {
+    if secure_cookie() {
+        return Err("Not on a live server.".into());
+    }
+    let ping: Ping = Arc::new(|| -> Check { Box::pin(async { Ok(()) }) });
+    let logger = Logger::new(std::env::temp_dir().join("school-api-commands")).map_err(|e| e.to_string())?;
+    let redis_url = env::var("REDIS_URL").map_err(|_| "REDIS_URL is not set")?;
+    Ok(AppState {
+        database: ping.clone(),
+        cache: ping,
+        logger: Arc::new(logger),
+        db: database().await?,
+        redis: redis::Client::open(redis_url).map_err(|e| e.to_string())?,
+        secure_cookie: false,
+        school_date: school_date(),
+        school_time: school_time(),
+    })
 }
 
 fn secure_cookie() -> bool {

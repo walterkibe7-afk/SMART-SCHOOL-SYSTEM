@@ -25,6 +25,13 @@ import { PERIODS } from './schoolDay';
 
 type Tab = 'profiles' | 'departments' | 'classes' | 'timetable' | 'attendance' | 'leave';
 
+// KICD's learning areas across Grades 1 to 6. The server refuses one the chosen class's grade does not have.
+const KICD_SUBJECTS = [
+  'English', 'Kiswahili', 'Mathematics', 'Religious Education', 'Environmental Activities', 'Creative Activities',
+  'Science and Technology', 'Agriculture', 'Social Studies', 'Creative Arts', 'Indigenous Language',
+  'Kenya Sign Language', 'Arabic', 'French', 'German', 'Mandarin', 'Pastoral Programme',
+];
+
 export const TeachersDomain: React.FC = () => {
   const { state, role, activeTeacherId, canAccessClass, addRecord, setSubjectTeacher, updateTeacherAttendance, decideLeave, requestLeave } = useSchool();
   const isTeacher = role === 'Teacher';
@@ -99,7 +106,7 @@ export const TeachersDomain: React.FC = () => {
                   title="Assign a subject teacher"
                   fields={[
                     { name: 'streamId', label: 'Class', type: 'select', options: state.streams.map((s) => ({ value: s.id, label: `Grade ${s.grade} ${s.stream}` })) },
-                    { name: 'subject', label: 'Subject' },
+                    { name: 'subject', label: 'Subject', type: 'select', options: toOptions(KICD_SUBJECTS) },
                     { name: 'teacherId', label: 'Teacher', type: 'select', options: teacherOptions },
                   ]}
                   onSave={async (v) => (await setSubjectTeacher(v.streamId, v.subject, v.teacherId)).error}
