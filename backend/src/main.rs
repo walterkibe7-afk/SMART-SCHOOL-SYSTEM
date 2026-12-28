@@ -149,6 +149,12 @@ fn secure_cookie() -> bool {
     env::var("COOKIE_SECURE").is_ok_and(|v| v == "true")
 }
 
+/// SCHOOL_TIME=09:30, likewise.
+fn school_time() -> Option<chrono::NaiveTime> {
+    let value = env::var("SCHOOL_TIME").ok().filter(|_| !secure_cookie())?;
+    chrono::NaiveTime::parse_from_str(&value, "%H:%M").ok()
+}
+
 /// SCHOOL_DATE=2026-12-28 tries out another day's lessons. Ignored on a live server.
 fn school_date() -> Option<chrono::NaiveDate> {
     let value = env::var("SCHOOL_DATE").ok().filter(|_| !secure_cookie())?;
@@ -186,7 +192,7 @@ async fn run(logger: Arc<Logger>) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(&address).await.map_err(|e| e.to_string())?;
     logger.log("info", "server_started", json!({ "address": address }));
     println!("API listening on {address}");
-    axum::serve(listener, app(AppState { database, cache, logger, db, redis: sessions, secure_cookie: secure_cookie(), school_date: school_date() }))
+    axum::serve(listener, app(AppState { database, cache, logger, db, redis: sessions, secure_cookie: secure_cookie(), school_date: school_date(), school_time: school_time() }))
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| e.to_string())

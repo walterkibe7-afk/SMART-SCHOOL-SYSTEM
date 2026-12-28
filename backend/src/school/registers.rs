@@ -1,11 +1,12 @@
-//! Lesson registers. A register is taken from a timetable lesson, on the day it is taught.
+//! Lesson registers. A register is taken from a timetable lesson, while it is being taught.
 
-use super::{allow, optional, own_records, record, refused, required, strings, today};
+use super::{allow, optional, own_records, record, refused, required, strings, time_of_day, today};
 use crate::{
     auth::User,
     error::{reject, Result},
     AppState,
 };
+use chrono::{NaiveTime, Timelike};
 use axum::{
     extract::{Path, State},
     http::StatusCode,
@@ -14,6 +15,23 @@ use axum::{
 use serde_json::{json, Value};
 
 const TAKERS: [&str; 2] = ["Admin", "Teacher"];
+const LESSON_MINUTES: u32 = 40;
+
+/// Teachers may only mark between the start and the end of a lesson. An Admin may at any time.
+fn during_lesson(state: &AppState, period: &str) -> Result<()> {
+    let minutes = |time: NaiveTime| time.hour() * 60 + time.minute();
+    let Ok(start) = NaiveTime::parse_from_str(period, "%H:%M") else {
+        return reject(StatusCode::BAD_REQUEST, "This lesson has no start time.");
+    };
+    let (start, now) = (minutes(start), minutes(time_of_day(state)));
+    if now < start {
+        return reject(StatusCode::FORBIDDEN, "This lesson has not started yet.");
+    }
+    if now >= start + LESSON_MINUTES {
+        return reject(StatusCode::FORBIDDEN, "This lesson has ended. Ask an Admin to make the change.");
+    }
+    Ok(())
+}
 
 /// Ticked students are present, those marked late are late, and everyone else is absent.
 pub async fn submit(
@@ -42,6 +60,10 @@ pub async fn submit(
     }
 
     let note = optional(&body, "note", 500)?;
+    if user.role == "Teacher" {
+        during_lesson(&state, &period)?;
+    }
+
     let present = strings(&body["present"]);
     let late = strings(&body["late"]);
     let mut tx = state.db.begin().await?;
@@ -83,7 +105,7 @@ pub async fn submit(
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
-/// Same day: the teacher who took it, or an Admin. Later: an Admin, with a reason.
+/// During the lesson: the teacher who took it. Any time: an Admin, with a reason after the day itself.
 pub async fn change(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -91,12 +113,12 @@ pub async fn change(
     Json(body): Json<Value>,
 ) -> Result<StatusCode> {
     allow(&user, &TAKERS)?;
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT date::text, coalesce(teacher_id::text, '') FROM registers WHERE id::text = $1")
+    let row: Option<(String, String, String)> =
+        sqlx::query_as("SELECT date::text, coalesce(teacher_id::text, ''), period FROM registers WHERE id::text = $1")
             .bind(&id)
             .fetch_optional(&state.db)
             .await?;
-    let Some((date, teacher_id)) = row else {
+    let Some((date, teacher_id, period)) = row else {
         return reject(StatusCode::NOT_FOUND, "Register not found.");
     };
     let same_day = date == today(&state).to_string();
@@ -108,6 +130,7 @@ pub async fn change(
         if !same_day {
             return reject(StatusCode::FORBIDDEN, "Teachers can only edit registers on the same day.");
         }
+        during_lesson(&state, &period)?;
     } else if !same_day && reason.is_empty() {
         return reject(StatusCode::BAD_REQUEST, "A correction reason is required.");
     }

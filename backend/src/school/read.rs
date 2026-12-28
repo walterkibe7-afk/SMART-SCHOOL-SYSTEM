@@ -1,6 +1,6 @@
 //! One request returns everything the signed-in person may see, and nothing else.
 
-use super::{allow, classes_of, own_records, today};
+use super::{allow, classes_of, own_records, time_of_day, today};
 use crate::{auth::User, error::Result, users::ROLES, AppState};
 use axum::{extract::State, Extension, Json};
 use serde_json::{json, Value};
@@ -253,6 +253,7 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
 
     Ok(Json(json!({
         "today": today(&state).to_string(),
+        "time": time_of_day(&state).format("%H:%M:%S").to_string(),
         "teacherId": teacher_ids.first(),
         "guardianId": guardian_ids.first(),
         "students": students,

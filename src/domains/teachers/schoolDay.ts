@@ -25,5 +25,12 @@ export const SCHOOL_DAY: Column[] = [
   { label: 'Games Time', start: '16:00', end: '17:00', pause: 'Games' },
 ];
 
+/** When the 40-minute lesson starting at `start` ends, as HH:MM. */
+export const lessonEnd = (start: string) => {
+  const [hours, minutes] = start.split(':').map(Number);
+  const end = hours * 60 + minutes + 40;
+  return [Math.floor(end / 60), end % 60].map((part) => String(part).padStart(2, '0')).join(':');
+};
+
 export const PERIODS = SCHOOL_DAY.filter((c) => !c.pause);
 export const PERIOD_STARTS = PERIODS.map((c) => c.start);

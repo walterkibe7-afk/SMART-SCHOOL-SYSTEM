@@ -50,7 +50,7 @@ The server checks these on every request. The browser checks stay only for conve
 - Parents see only their own children. Teachers see only the class they are in charge of and the classes they teach.
 - Health and discipline notes are limited to named roles.
 - Admission: stream capacity and admission numbers, safe when two people admit at once.
-- Registers: teachers edit on the same day only; later corrections are Admin only, with a reason.
+- Registers: teachers mark and edit only during the 40-minute lesson, by the server's clock; afterwards it is Admin only, with a reason from the next day on.
 - Expenses over KES 50,000 need approval.
 
 ## Problems in the current code to fix on the way

@@ -48,6 +48,7 @@ async fn server() -> Server {
         redis: redis.clone(),
         secure_cookie: false,
         school_date: None,
+        school_time: None,
     };
     Server { app: app(state), db, redis }
 }

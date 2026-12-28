@@ -63,7 +63,7 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 - **Registrar Admissions**: Name + grade + passed interview confirmation. Displays stream capacities and auto-assigns the stream with fewer active students. A full grade shows the **"No spots"** overflow decision.
 - **Strict Class Records**: Uses `toClassRecord()` to expose **only** admission number, name, grade and stream, year and term, and status (`Active`, `Transferred out`, `Withdrawn`).
 - **Class and subject teachers**: Each class has one class teacher, who sees its pupils, timetable, registers, lesson notes and parents' contacts, and their discipline notes. Each subject in a class has one subject teacher, who takes its registers and enters its marks. An Admin sets both under **Teachers → Classes**.
-- **Teacher Class Register**: Teachers work from **My Portal** (lessons, class lists, registers, their class, timetable and leave) and **Exams**. Same-day edits are allowed; earlier registers are locked to Admin and require a written correction reason.
+- **Teacher Class Register**: Teachers work from **My Portal** (lessons, class lists, registers, their class, timetable and leave) and **Exams**. A register opens when its lesson starts and closes 40 minutes later, by the server's clock. After that only an Admin can enter or change it, with a written reason from the next day on.
 - **KEMIS Tab (Registrar & Admin only)**: Tracks UPI, KEMIS status (`Not registered`, `Registered`, `Needs fixing`), date registered, notes, and a missing-UPI checklist.
 
 ## What Is Mocked (No Backend / No External API Calls)

@@ -5,7 +5,7 @@ use axum::{
     http::{header, Request},
     Router,
 };
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime, TimeDelta};
 use school_api::{app, logger::Logger, users, AppState, Check, Ping};
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -26,6 +26,10 @@ fn unique() -> u64 {
 }
 
 async fn router(date: &str) -> (Router, PgPool) {
+    router_at(date, "12:00").await
+}
+
+async fn router_at(date: &str, time: &str) -> (Router, PgPool) {
     let db = PgPool::connect_lazy(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL")).unwrap();
     for attempt in 0.. {
         match sqlx::migrate!().run(&db).await {
@@ -45,6 +49,7 @@ async fn router(date: &str) -> (Router, PgPool) {
         redis,
         secure_cookie: false,
         school_date: Some(NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap()),
+        school_time: Some(NaiveTime::parse_from_str(time, "%H:%M").unwrap()),
     };
     (app(state), db)
 }
@@ -103,9 +108,11 @@ async fn school(date: &str) -> School {
 
     // Tests share one database, so look for a free time for the class.
     let mut lesson = String::new();
+    let mut period = String::new();
     for minute in 0..1440 {
         let at = (n + minute) % 1440;
-        let body = json!({ "day": "Monday", "period": format!("{:02}:{:02}", at / 60, at % 60),
+        period = format!("{:02}:{:02}", at / 60, at % 60);
+        let body = json!({ "day": "Monday", "period": period,
             "subject": subject, "grade": 5, "stream": "Blue" });
         let (status, body, _) = send(&app, "POST", "/api/timetable", &admin, body).await;
         if status == 201 {
@@ -114,6 +121,8 @@ async fn school(date: &str) -> School {
         }
     }
     let teacher = sign_in(&app, &db, &email, "Teacher").await;
+    // From here the school's clock reads the lesson's start, so its register is open.
+    let (app, _) = router_at(date, &period).await;
     School { app, db, admin, teacher, teacher_id, subject, lesson }
 }
 
@@ -350,4 +359,36 @@ async fn register_notes_reach_the_class_teacher_and_nobody_outside_the_staff() {
     // Once no longer in charge, another teacher's register is not theirs to see.
     assert_eq!(send(&s.app, "PUT", lead, &s.admin, json!({ "teacherId": "" })).await.0, 204);
     assert!(find(&s.get(&cookie).await["registerSubmissions"], "id", id).is_none());
+}
+
+#[tokio::test]
+async fn a_teacher_marks_a_register_only_during_the_lesson() {
+    let s = school(MONDAY).await;
+    s.pupil().await;
+    let (period,): (String,) =
+        sqlx::query_as("SELECT period FROM timetable WHERE id::text = $1").bind(&s.lesson).fetch_one(&s.db).await.unwrap();
+    let start = NaiveTime::parse_from_str(&period, "%H:%M").unwrap();
+    let body = json!({ "lessonId": s.lesson, "present": [], "late": [] });
+    // The same sessions, with the school's clock set elsewhere. Nothing is earlier than midnight.
+    if period != "00:00" {
+        let before = (start - TimeDelta::minutes(1)).format("%H:%M").to_string();
+        let (early, _) = router_at(MONDAY, &before).await;
+        assert_eq!(send(&early, "POST", "/api/registers", &s.teacher, body.clone()).await.0, 403);
+    }
+    // A lesson starting late at night ends after midnight, which this clock cannot show.
+    let after = (start + TimeDelta::minutes(40) > start).then(|| (start + TimeDelta::minutes(40)).format("%H:%M").to_string());
+    if let Some(after) = &after {
+        let (ended, _) = router_at(MONDAY, after).await;
+        assert_eq!(send(&ended, "POST", "/api/registers", &s.teacher, body.clone()).await.0, 403);
+    }
+    let (status, made, _) = send(&s.app, "POST", "/api/registers", &s.teacher, body).await;
+    assert_eq!(status, 201);
+    let uri = format!("/api/registers/{}", made["id"].as_str().unwrap());
+    let edit = json!({ "marks": {}, "note": "Changed." });
+    assert_eq!(send(&s.app, "PUT", &uri, &s.teacher, edit.clone()).await.0, 204);
+    if let Some(after) = &after {
+        let (ended, _) = router_at(MONDAY, after).await;
+        assert_eq!(send(&ended, "PUT", &uri, &s.teacher, edit.clone()).await.0, 403);
+        assert_eq!(send(&ended, "PUT", &uri, &s.admin, edit).await.0, 204);
+    }
 }

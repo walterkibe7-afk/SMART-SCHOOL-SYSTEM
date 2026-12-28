@@ -33,6 +33,8 @@ pub struct AppState {
     pub secure_cookie: bool,
     /// Pretends it is another day, for testing lesson registers. `None` in normal use.
     pub school_date: Option<chrono::NaiveDate>,
+    /// Stands in for the time of day, to try out lessons at any hour.
+    pub school_time: Option<chrono::NaiveTime>,
 }
 
 pub fn app(state: AppState) -> Router {

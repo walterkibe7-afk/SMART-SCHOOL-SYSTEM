@@ -15,7 +15,7 @@ use axum::{
     routing::{get, patch, post, put},
     Router,
 };
-use chrono::{NaiveDate, TimeDelta, Utc};
+use chrono::{NaiveDate, NaiveTime, TimeDelta, Utc};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -36,6 +36,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/leave/{id}", patch(write::decide_leave))
         .route("/api/registers", post(registers::submit))
         .route("/api/registers/{id}", put(registers::change))
+}
+
+/// The time of day at the school. Only the server's clock counts, never a phone's.
+fn time_of_day(state: &AppState) -> NaiveTime {
+    state.school_time.unwrap_or_else(|| (Utc::now() + TimeDelta::hours(3)).time())
 }
 
 /// The date at the school (Nairobi, UTC+3).

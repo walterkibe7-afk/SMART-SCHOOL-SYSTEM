@@ -2,11 +2,12 @@
 import React, { useState } from 'react';
 import { formatDateDDMMYYYY, useSchool } from '../../data/schoolData';
 import { Button, StatusLabel, inputClass } from '../../components/ui';
+import { lessonEnd } from '../teachers/schoolDay';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 export const LessonRegister: React.FC = () => {
-  const { state, role, today, activeTeacherId, submitClassRegister } = useSchool();
+  const { state, role, today, schoolTime, activeTeacherId, submitClassRegister } = useSchool();
   const { changeRegister } = useSchool();
   const day = DAYS[new Date(`${today}T12:00:00Z`).getUTCDay()];
   const lessons = state.timetable.filter(
@@ -105,10 +106,15 @@ export const LessonRegister: React.FC = () => {
             {taken(l) ? (
               <div className="flex items-center gap-3">
                 <StatusLabel severity="green">Register taken</StatusLabel>
-                {(role === 'Admin' || taken(l)!.teacherId === activeTeacherId) && (
+                {(role === 'Admin' ||
+                  (taken(l)!.teacherId === activeTeacherId && schoolTime >= l.period && schoolTime < lessonEnd(l.period))) && (
                   <Button size="sm" variant={l.id === openId ? 'primary' : 'secondary'} onClick={() => open(l.id)}>Edit</Button>
                 )}
               </div>
+            ) : role === 'Teacher' && schoolTime < l.period ? (
+              <span className="text-[13px] text-slate-500">Opens at {l.period}</span>
+            ) : role === 'Teacher' && schoolTime >= lessonEnd(l.period) ? (
+              <span className="text-[13px] text-slate-500">Closed at {lessonEnd(l.period)}. Ask an Admin.</span>
             ) : (
               <Button size="sm" variant={l.id === openId ? 'primary' : 'secondary'} onClick={() => open(l.id)}>
                 Take register

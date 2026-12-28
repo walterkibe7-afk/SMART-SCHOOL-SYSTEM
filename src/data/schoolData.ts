@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, useAuth } from '../auth';
 
 // ============================================================================
@@ -783,6 +783,8 @@ type ServerRecords = Pick<SchoolState, (typeof SERVER_KEYS)[number]>;
 
 interface ServerData extends ServerRecords {
   today: string;
+  /** The school's time of day when this was read, as HH:MM:SS. */
+  time: string;
   teacherId: string | null;
   guardianId: string | null;
   auditLogs: AuditLogEntry[];
@@ -830,6 +832,8 @@ export interface SchoolContextValue {
   resetDemoData: () => void;
   /** The school's date, from the server. */
   today: string;
+  /** The school's time of day as HH:MM, counted on from the server's: the device's clock is never read. */
+  schoolTime: string;
   /** The teacher record of the signed-in teacher, or empty. */
   activeTeacherId: string;
   /** The guardian record of the signed-in parent, or empty. */
@@ -939,6 +943,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isOffline, setIsOffline] = useState<boolean>(false);
 
   const [server, setServer] = useState<ServerData | null>(null);
+  const readAt = useRef(0);
   const [loadError, setLoadError] = useState('');
 
   const reload = useCallback(async () => {
@@ -951,6 +956,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ...records,
         lastSynced: { ...prev.lastSynced, registration: now, students: now, teachers: now, parent: now },
       }));
+      readAt.current = performance.now();
       setServer(data);
       setLoadError('');
     } catch (problem) {
@@ -989,6 +995,19 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const activeTeacherId = activeTeacher?.id ?? '';
   const parentId = server?.guardianId ?? '';
   const today = server?.today ?? getTodayISO();
+
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const tick = () => setElapsed(performance.now() - readAt.current);
+    tick();
+    const timer = window.setInterval(tick, 5000);
+    return () => window.clearInterval(timer);
+  }, [server]);
+  const [hours = 0, minutes = 0, seconds = 0] = (server?.time ?? '').split(':').map(Number);
+  const clock = hours * 3600 + minutes * 60 + seconds + Math.floor(elapsed / 1000);
+  const schoolTime = [clock / 3600, (clock / 60) % 60]
+    .map((part) => String(Math.floor(part)).padStart(2, '0'))
+    .join(':');
 
   const userName = `${account.name} (${role})`;
   sessionNames[role] = userName;
@@ -1810,6 +1829,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         syncAll,
         resetDemoData,
         today,
+        schoolTime,
         activeTeacherId,
         parentId,
         userName,

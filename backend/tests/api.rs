@@ -28,7 +28,7 @@ fn server(name: &str, database: Result<(), String>, cache: Result<(), String>) -
     // These tests never reach the real services, so the addresses lead nowhere.
     let db = sqlx::PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
     let redis = redis::Client::open("redis://127.0.0.1:1").unwrap();
-    let state = AppState { database: ping(database), cache: ping(cache), logger, db, redis, secure_cookie: false, school_date: None };
+    let state = AppState { database: ping(database), cache: ping(cache), logger, db, redis, secure_cookie: false, school_date: None, school_time: None };
     (app(state), dir)
 }
 
