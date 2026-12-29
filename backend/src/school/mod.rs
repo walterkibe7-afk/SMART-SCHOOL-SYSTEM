@@ -62,6 +62,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/bus-positions", get(tracking::positions))
         .route("/api/routes/{id}/stops", post(transport::add_stop))
         .route("/api/stops/{id}", put(transport::change_stop).delete(transport::remove_stop))
+        .route("/api/pickup-point", post(transport::pin_pickup))
         .route("/api/transport-requests", post(transport::request))
         .route("/api/transport-requests/{id}/cancel", post(transport::cancel))
         .route("/api/transport-requests/{id}/decide", post(transport::decide))

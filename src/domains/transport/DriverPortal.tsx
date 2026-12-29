@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { Bus, BusTrip, RideStatus, formatDateDDMMYYYY, stopOf, useSchool } from '../../data/schoolData';
 import { Button, Modal } from '../../components/ui';
+import { PlacesMap } from '../../components/ui/MapPin';
 import { Sharing, useShareLocation } from '../../data/busPositions';
 
 type Shift = BusTrip['shift'];
@@ -24,6 +25,7 @@ const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
   const [busy, setBusy] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState('');
+  const [mapOf, setMapOf] = useState('');
 
   const route = state.routes.find((r) => r.id === bus.routeId);
   const mine = state.trips.filter((t) => t.busId === bus.id);
@@ -54,6 +56,24 @@ const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
 
   const count = (status: RideStatus) => trip?.pupils.filter((p) => p.status === status).length ?? 0;
 
+  /** Where this pupil is picked up and dropped, with a map on asking. */
+  const point = (p: Rider) => {
+    const home = state.students.find((s) => s.id === p.studentId)?.home;
+    if (!home) return null;
+    const open = mapOf === p.studentId;
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-base text-slate-700">{home.landmark}</p>
+          <Button variant="ghost" aria-expanded={open} onClick={() => setMapOf(open ? '' : p.studentId)}>
+            {open ? 'Hide map' : 'Map'}
+          </Button>
+        </div>
+        {open && <PlacesMap places={[{ place: home, name: p.studentName }]} />}
+      </div>
+    );
+  };
+
   const row = (t: BusTrip, p: Rider) => (
     <li key={p.studentId} className="px-4 py-3 space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -71,6 +91,7 @@ const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
           </Button>
         )}
       </div>
+      {point(p)}
       {p.status === 'Waiting' && (
         <div className="grid grid-cols-3 gap-2">
           <Button className="col-span-2 min-h-[56px] !text-base" onClick={() => markRide(t.id, p.studentId, 'On bus')}>Got on</Button>

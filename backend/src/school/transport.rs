@@ -37,6 +37,63 @@ pub async fn set_home(tx: &mut sqlx::PgConnection, student: &str, home: &Value) 
     Ok(())
 }
 
+/// A family's pick-up point is its children's home. While one of them rides with a point, it stands and the
+/// others get a copy. Until then the parent's pin becomes the point for all of them.
+async fn pin_home(tx: &mut sqlx::PgConnection, guardians: &[String], pin: &Value) -> Result<()> {
+    let children: Vec<(String, bool, Option<f64>, Option<f64>, String)> = sqlx::query_as(
+        "SELECT s.id::text, s.transport_route_id IS NOT NULL, s.home_lat, s.home_lng, s.home_landmark
+         FROM students s WHERE s.status = 'Active'
+             AND EXISTS (SELECT 1 FROM student_guardians g WHERE g.student_id = s.id AND g.guardian_id::text = ANY($1))",
+    )
+    .bind(guardians)
+    .fetch_all(&mut *tx)
+    .await?;
+    let settled = children.iter().filter(|c| c.1).find_map(|(_, _, lat, lng, landmark)| {
+        Some(json!({ "lat": (*lat)?, "lng": (*lng)?, "landmark": landmark }))
+    });
+    if settled.is_none() && pin.is_null() {
+        return reject(StatusCode::BAD_REQUEST, "Pin the pick-up point on the map.");
+    }
+    let home = settled.as_ref().unwrap_or(pin);
+    for (id, _, lat, ..) in &children {
+        if settled.is_none() || lat.is_none() {
+            set_home(&mut *tx, id, home).await?;
+        }
+    }
+    Ok(())
+}
+
+/// A parent whose child already rides without a pick-up point pins it, once.
+pub async fn pin_pickup(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Result<StatusCode> {
+    allow(&user, &["Parent"])?;
+    let own = own_records(&state.db, "guardians", &user).await?;
+    let mut tx = state.db.begin().await?;
+    // Locked, so two pins cannot both be first.
+    let riders: Vec<(bool,)> = sqlx::query_as(
+        "SELECT home_lat IS NOT NULL FROM students s WHERE status = 'Active' AND transport_route_id IS NOT NULL
+             AND EXISTS (SELECT 1 FROM student_guardians g WHERE g.student_id = s.id AND g.guardian_id::text = ANY($1))
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(&own)
+    .fetch_all(&mut *tx)
+    .await?;
+    if riders.is_empty() {
+        return reject(StatusCode::CONFLICT, "Request school transport first.");
+    }
+    if riders.iter().any(|r| r.0) {
+        return reject(StatusCode::CONFLICT, "Only the school can change the pick-up point.");
+    }
+    pin_home(&mut tx, &own, &body["home"]).await?;
+    tx.commit().await?;
+    // Who, not where.
+    record(&state, &user, "Transport", "Pick-up Point Pinned", &user.name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// A stop's name, whether it is private, and its pin if it has one.
 fn stop_fields(body: &Value) -> Result<(String, bool, Option<(f64, f64)>)> {
     let pin = if body["lat"].is_null() && body["lng"].is_null() { None } else { Some(on_map(body)?) };
@@ -272,7 +329,8 @@ pub async fn join(tx: &mut sqlx::PgConnection, students: &[String], route: &str,
     same_route(tx, students).await
 }
 
-/// A parent asks for a stop, for one or more of their children at once.
+/// A parent asks for a stop, for one or more of their children who do not ride yet. Changing it afterwards is
+/// the office's job. The first request also pins the family's home, which the parent cannot change either.
 pub async fn request(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -300,6 +358,15 @@ pub async fn request(
     if found.len() != students.len() {
         return reject(StatusCode::FORBIDDEN, "This child is not linked to your account.");
     }
+    let (riding,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM students WHERE id::text = ANY($1) AND transport_route_id IS NOT NULL)",
+    )
+    .bind(&students)
+    .fetch_one(&mut *tx)
+    .await?;
+    if riding {
+        return reject(StatusCode::CONFLICT, "Only the transport office can change a bus stop.");
+    }
     let (waiting,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM transport_requests r JOIN transport_request_pupils p ON p.request_id = r.id
              WHERE r.status = 'Pending' AND p.student_id::text = ANY($1))",
@@ -322,7 +389,7 @@ pub async fn request(
     .fetch_one(&mut *tx)
     .await?;
     if left_behind {
-        return reject(StatusCode::CONFLICT, "Brothers and sisters ride the same route. Choose all your children who ride the bus.");
+        return reject(StatusCode::CONFLICT, "Brothers and sisters ride the same route. Choose a stop on your other child's route.");
     }
     // Another family's gate gets the same answer as a stop that does not exist.
     let (hidden,): (bool,) = sqlx::query_as(
@@ -331,12 +398,13 @@ pub async fn request(
               WHERE g.guardian_id::text = ANY($2) AND p.id IN (s.stop_id, s.evening_stop_id)))",
     )
     .bind([Some(stops.morning.clone()), stops.evening.clone()].into_iter().flatten().collect::<Vec<_>>())
-    .bind(own)
+    .bind(&own)
     .fetch_one(&mut *tx)
     .await?;
     if hidden {
         return reject(StatusCode::BAD_REQUEST, "Choose a stop from the list.");
     }
+    pin_home(&mut tx, &own, &body["home"]).await?;
     let (id,): (String,) = sqlx::query_as(
         "INSERT INTO transport_requests (route_id, stop_id, evening_stop_id, requested_by)
          VALUES ($1, $2::text::uuid, $3::text::uuid, $4) RETURNING id::text",

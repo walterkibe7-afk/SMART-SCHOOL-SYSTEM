@@ -186,6 +186,9 @@ SELECT coalesce(json_agg(json_build_object(
         JOIN records r ON r.id::text = s.transport_route_id::text
         WHERE p.request_id = q.id AND s.status = 'Active' AND s.transport_route_id::text <> q.route_id::text
             AND NOT EXISTS (SELECT 1 FROM transport_request_pupils x WHERE x.request_id = q.id AND x.student_id = s.id)), 'eveningStopId', q.evening_stop_id,
+    'pickup', (SELECT json_build_object('lat', s.home_lat, 'lng', s.home_lng, 'landmark', s.home_landmark)
+        FROM transport_request_pupils p JOIN students s ON s.id = p.student_id
+        WHERE p.request_id = q.id AND s.home_lat IS NOT NULL LIMIT 1),
     'status', q.status, 'reason', q.reason, 'requestedBy', q.requested_by, 'requestedAt', q.requested_at
 ) ORDER BY q.requested_at DESC), '[]')::text FROM transport_requests q"#;
 
@@ -249,10 +252,13 @@ fn trim_student(student: &mut Value, role: &str) {
         student["healthNote"] = json!("");
         student["disciplineNote"] = json!("");
     }
-    // Where a child lives is for the office and their parent. The bus crew only needs the stop.
+    // A child's home is their pick-up point: for the office, their parent, and the bus crew while they ride.
+    let crew = matches!(role, "Transport officer" | "Driver");
     if !matches!(role, "Admin" | "Registrar" | "Parent") {
-        student["home"] = Value::Null;
-        if !matches!(role, "Transport officer" | "Driver") {
+        if !crew || student["transportRouteId"].is_null() {
+            student["home"] = Value::Null;
+        }
+        if !crew {
             student["stopId"] = Value::Null;
             student["eveningStopId"] = Value::Null;
         }

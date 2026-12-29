@@ -719,7 +719,8 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
     let elsewhere = stop_named(&s, &parent, &small, "Gate").await;
     let uri = "/api/transport-requests";
     let ask = async |cookie: &str, ids: Value, stop: &str, evening: Value| {
-        let body = json!({ "studentIds": ids, "stopId": stop, "eveningStopId": evening });
+        let home = json!({ "lat": -1.29, "lng": 36.82, "landmark": "Green gate" });
+        let body = json!({ "studentIds": ids, "stopId": stop, "eveningStopId": evening, "home": home });
         let (status, body, _) = send(&s.app, "POST", uri, cookie, body).await;
         (status, body["id"].as_str().unwrap_or("").to_owned())
     };
@@ -735,12 +736,21 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
     assert_eq!(ask(&parent, json!([one]), "nowhere", Value::Null).await.0, 400);
     assert_eq!(ask(&parent, json!([one]), &gate, json!(elsewhere)).await.0, 400);
 
+    // The first request has to pin the home.
+    let unpinned = json!({ "studentIds": [one], "stopId": gate });
+    assert_eq!(send(&s.app, "POST", uri, &parent, unpinned).await.0, 400);
+
     // One seat is not enough for two, and neither child is left on the bus alone.
     let (status, id) = ask(&parent, json!([one, two]), &elsewhere, Value::Null).await;
     assert_eq!(status, 201);
     assert_eq!(ask(&parent, json!([two]), &gate, Value::Null).await.0, 409);
     assert_eq!(decide(&id, yes.clone()).await, 409);
     assert!(child(&one).await["transportRouteId"].is_null());
+    for id in [&one, &two] {
+        assert_eq!(child(id).await["home"]["landmark"], "Green gate");
+    }
+    let waiting = s.get(&crew).await["transportRequests"].clone();
+    assert_eq!(find(&waiting, "id", &id).unwrap()["pickup"]["landmark"], "Green gate");
     let cancel = format!("{uri}/{id}/cancel");
     assert_eq!(send(&s.app, "POST", &cancel, &stranger, json!({})).await.0, 404);
     assert_eq!(send(&s.app, "POST", &cancel, &parent, json!({})).await.0, 204);
@@ -757,6 +767,20 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
         assert_eq!((&pupil["stopId"], &pupil["eveningStopId"]), (&json!(gate), &json!(clinic)));
         assert_eq!(pupil["transportFeeKES"].as_f64(), Some(9000.0));
     }
+
+    // A rider's pick-up point is the school's to change.
+    let again = json!({ "home": { "lat": -1.3, "lng": 36.7, "landmark": "Red gate" } });
+    assert_eq!(send(&s.app, "POST", "/api/pickup-point", &parent, again.clone()).await.0, 409);
+    assert_eq!(send(&s.app, "POST", "/api/pickup-point", &stranger, again.clone()).await.0, 409);
+    // One put on the bus by the office, with no point yet, is pinned by their parent once.
+    let moved = json!({ "transportRouteId": small });
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{other}"), &s.admin, moved).await.0, 204);
+    assert_eq!(send(&s.app, "POST", "/api/pickup-point", &crew, again.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", "/api/pickup-point", &stranger, again.clone()).await.0, 204);
+    assert_eq!(send(&s.app, "POST", "/api/pickup-point", &stranger, again).await.0, 409);
+    assert_eq!(child(&other).await["home"]["landmark"], "Red gate");
+    let off = json!({ "transportRouteId": null });
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{other}"), &s.admin, off).await.0, 204);
 
     // Brothers and sisters cannot be split across routes, by the parent or by the office.
     assert_eq!(ask(&parent, json!([one]), &elsewhere, Value::Null).await.0, 409);
@@ -789,9 +813,9 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
     assert_eq!(aboard.len(), 2);
     assert!(aboard.iter().all(|p| p["status"] == "Waiting"));
 
-    // Another stop on the same route takes no seat and adds no charge.
-    let (_, id) = ask(&parent, json!([one]), &clinic, Value::Null).await;
-    assert_eq!(decide(&id, yes).await, 204);
+    // Only the office moves a rider to another stop, which takes no seat and adds no charge.
+    assert_eq!(ask(&parent, json!([one]), &clinic, Value::Null).await.0, 409);
+    assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{one}"), &s.admin, json!({ "stopId": clinic })).await.0, 204);
     let pupil = child(&one).await;
     assert_eq!((&pupil["stopId"], &pupil["eveningStopId"]), (&json!(clinic), &Value::Null));
     assert_eq!(pupil["feeBalanceKES"].as_f64(), Some(before + 9000.0));
@@ -907,14 +931,16 @@ async fn the_office_records_a_home_and_leaving_the_bus_keeps_the_charge() {
     assert_eq!(patch(&registrar, json!({ "home": { "lat": -1.2, "lng": 36.7, "landmark": "" } })).await, 400);
     assert_eq!(patch(&registrar, json!({ "home": { "lat": -1.2, "lng": 36.7, "landmark": "Blue shop" } })).await, 204);
     assert_eq!(seen(&registrar).await["home"]["landmark"], "Blue shop");
-    // The bus crew only ever needs the stop.
+    // The child does not ride, so the bus crew has no need of it.
     for cookie in [&crew, &bursar, &s.teacher] {
         assert!(seen(cookie).await["home"].is_null());
     }
     let route = route_with_bus(&s, &crew, 5).await;
     assert_eq!(patch(&registrar, json!({ "transportRouteId": "nowhere" })).await, 404);
     assert_eq!(patch(&registrar, json!({ "transportRouteId": route })).await, 204);
-    assert!(seen(&crew).await["home"].is_null());
+    // Now it is where the bus picks them up.
+    assert_eq!(seen(&crew).await["home"]["landmark"], "Blue shop");
+    assert!(seen(&bursar).await["home"].is_null());
     assert_eq!(seen(&crew).await["transportFeeKES"], 0);
     assert_eq!(seen(&bursar).await["transportFeeKES"].as_f64(), Some(9000.0));
 

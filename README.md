@@ -78,13 +78,13 @@ Bus progress comes from the Transport officer, who starts a trip under **Transpo
 
 ## School Transport
 
-- **Stops**: Every route has fixed stops. The Transport officer adds them under **Transport → Routes → Stops** and pins each on the map once. A family's own gate can be a private stop, which other parents never see. A stop in use cannot be removed.
+- **Areas**: Every route lists the areas it serves, kept as stops. The Transport officer adds them under **Transport → Routes → Stops** and can pin each on the map, so a parent's map opens there. A stop can be private, which other parents never see. A stop in use cannot be removed.
 - **Office**: An Admin or Registrar chooses a pupil's stop on **Students & Parents**, which also sets the route. If a brother or sister already rides, their stop is offered. A stop is kept from term to term.
-- **Request**: A parent picks a stop from the list, a different evening stop on the same route if needed, and which of their children it is for. Nobody is asked for a pin.
+- **Request**: A parent asks once for each child: the area, the pick-up and drop-off point pinned inside it, and which of their children it is for. Once a child rides, only the school changes either.
 - **Approval**: The Transport officer decides under **Transport → Requests**. The route needs a bus with a free seat for every child on the request, so a family is never split.
-- **Home**: Optional. The Registrar can pin where a pupil lives when admitting them or later. The bus does not use it.
+- **Pick-up point**: The parent's pin is kept as the home of their children, and brothers and sisters share it. Only the school changes it once a child rides. A parent whose child the school put on the bus without one can pin it once. The Admin or Registrar can set it on **Students & Parents**.
 - **Charge**: Joining a route adds its term fee to the pupil's fees, kept apart from the grade's fee. Each new term charges those still on a route. Leaving the bus keeps the term's charge until an Admin removes it. Pupils who were on a route before this was added are first charged next term.
-- **Privacy**: Homes are shown only to Admins, the Registrar and the child's own parent. The Transport officer sees which stop each pupil uses. The map pictures come from OpenStreetMap, which can see which area is viewed but not whose home it is.
+- **Privacy**: Pick-up points are shown to Admins, the Registrar, the child's own parent, and, for pupils who ride or are asking to, the Transport officer. A driver sees only those on their own bus. The map pictures come from OpenStreetMap, which can see which area is viewed but not whose home it is.
 
 ## What Is Not Connected Yet
 

@@ -1,6 +1,6 @@
 // What parents have asked for. Approving puts the children on the route together and charges it.
 import React, { useState } from 'react';
-import { TransportRequest, formatDateTimeEAT, formatKES, pinOf, useSchool } from '../../data/schoolData';
+import { TransportRequest, formatDateTimeEAT, formatKES, useSchool } from '../../data/schoolData';
 import { Button, Field, Modal, StatusLabel, inputClass } from '../../components/ui';
 import { PlacesMap } from '../../components/ui/MapPin';
 
@@ -24,7 +24,6 @@ export const RequestsTab: React.FC = () => {
       names: pupils.map((p) => p.name).join(', '),
       route,
       morning: route?.stops.find((s) => s.id === r.stopId),
-      evening: route?.stops.find((s) => s.id === r.eveningStopId),
       joining: pupils.filter((p) => p.status === 'Active' && p.transportRouteId !== r.routeId).length,
       free: bus && Math.max(0, bus.capacity - riders),
     };
@@ -54,7 +53,7 @@ export const RequestsTab: React.FC = () => {
                 <div>
                   <p className="text-sm font-semibold text-[#0C1C33]">{d.names}</p>
                   <p className="text-[13px] text-slate-600">
-                    {d.morning?.name}, {d.route?.name} · {d.joining ? `${d.joining} new to the route` : 'New stop, same route'} · {r.requestedBy} · {formatDateTimeEAT(r.requestedAt)}
+                    {d.morning?.name}, {d.route?.name} · {d.joining ? `${d.joining} new to the route` : 'Same route'} · {r.requestedBy} · {formatDateTimeEAT(r.requestedAt)}
                   </p>
                 </div>
                 <Button size="sm" onClick={() => { setReason(''); setError(''); setOpenId(r.id); }}>Review</Button>
@@ -81,12 +80,10 @@ export const RequestsTab: React.FC = () => {
       <Modal open={Boolean(open)} onClose={() => setOpenId('')} title={shown?.names ?? ''}>
         {shown && (
           <div className="space-y-4 text-sm">
-            {[shown.morning, shown.evening].some((s) => s && pinOf(s)) && (
-              <PlacesMap places={[shown.morning, shown.evening].flatMap((s) => (s && pinOf(s)) ?? [])} />
-            )}
+            {open!.pickup && <PlacesMap places={[{ place: open!.pickup, name: 'Pick-up point' }]} />}
             <p><span className="font-semibold">Route:</span> {shown.route?.name}</p>
-            <p><span className="font-semibold">Morning stop:</span> {shown.morning?.name}</p>
-            <p><span className="font-semibold">Evening stop:</span> {shown.evening?.name ?? 'Same stop'}</p>
+            <p><span className="font-semibold">Area:</span> {shown.morning?.name}</p>
+            <p><span className="font-semibold">Pick-up point:</span> {open!.pickup?.landmark ?? 'Not pinned'}</p>
             <p>
               {shown.free === undefined ? 'This route has no bus yet.' : `Seats needed: ${shown.joining}. Free: ${shown.free}.`}{' '}
               {shown.joining > 0 ? `Adds ${formatKES(shown.joining * (shown.route?.termFeeKES ?? 0))} for this term.` : 'No new charge.'}
