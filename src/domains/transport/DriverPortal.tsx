@@ -2,12 +2,22 @@
 import React, { useState } from 'react';
 import { Bus, BusTrip, RideStatus, formatDateDDMMYYYY, stopOf, useSchool } from '../../data/schoolData';
 import { Button, Modal } from '../../components/ui';
+import { Sharing, useShareLocation } from '../../data/busPositions';
 
 type Shift = BusTrip['shift'];
 type Rider = BusTrip['pupils'][number];
 
 const card = 'bg-white border border-slate-200 rounded-xl';
 const big = 'w-full min-h-[64px] !text-lg';
+
+const SHARING: Record<Sharing, string> = {
+  starting: 'Finding where the bus is…',
+  sharing: 'Parents can see where the bus is. Keep this screen open.',
+  insecure: 'This phone cannot share its location from this web address. Tell the transport office.',
+  blocked: 'Location is blocked. Allow it for this site in your browser, then open this page again.',
+  'no-fix': 'The phone cannot find where it is. Check that location is turned on.',
+  'not-sent': 'The location did not send. Trying again.',
+};
 
 const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
   const { state, today, startTrip, markRide, endTrip } = useSchool();
@@ -18,6 +28,8 @@ const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
   const route = state.routes.find((r) => r.id === bus.routeId);
   const mine = state.trips.filter((t) => t.busId === bus.id);
   const trip = mine.find((t) => !t.endedAt);
+  // A trip left open from an earlier day must not follow the driver around.
+  const sharing = useShareLocation(trip?.date === today ? trip.id : undefined);
   const doneToday = (shift: Shift) => mine.some((t) => t.shift === shift && t.date === today && t.endedAt);
 
   const run = async (action: () => Promise<{ ok: boolean; error?: string }>) => {
@@ -85,6 +97,14 @@ const BusPanel: React.FC<{ bus: Bus }> = ({ bus }) => {
           {trip.date < today && (
             <p className="rounded-lg bg-[#FDF6EC] p-3 text-base text-[#0C1C33]">
               The trip from {formatDateDDMMYYYY(trip.date)} was never finished. Finish it to start a new one.
+            </p>
+          )}
+          {trip.date === today && (
+            <p
+              role="status"
+              className={`rounded-lg p-3 text-base ${sharing === 'sharing' ? 'bg-emerald-50 text-emerald-800' : 'bg-[#FDF6EC] text-[#0C1C33]'}`}
+            >
+              {SHARING[sharing]}
             </p>
           )}
           <p className="text-lg text-[#0C1C33]" aria-live="polite">

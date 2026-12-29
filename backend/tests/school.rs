@@ -671,15 +671,19 @@ async fn a_driver_sees_and_runs_only_their_own_bus() {
     let on = json!({ "status": "On bus" });
     assert_eq!(send(&s.app, "PUT", &format!("{other_trip}/pupils/{other}"), &driver, on.clone()).await.0, 403);
     assert_eq!(send(&s.app, "POST", &format!("{other_trip}/end"), &driver, json!({})).await.0, 403);
+    let here = json!({ "lat": -1.29, "lng": 36.82 });
+    assert_eq!(send(&s.app, "POST", &format!("{other_trip}/position"), &driver, here.clone()).await.0, 403);
 
     let (status, trip, _) = send(&s.app, "POST", "/api/trips", &driver, start(&own)).await;
     assert_eq!(status, 201);
     let trip = format!("/api/trips/{}", trip["id"].as_str().unwrap());
     assert_eq!(s.get(&driver).await["trips"].as_array().unwrap().len(), 1);
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/position"), &driver, here.clone()).await.0, 204);
     assert_eq!(send(&s.app, "PUT", &format!("{trip}/pupils/{child}"), &driver, on).await.0, 204);
     let off = json!({ "status": "Dropped off" });
     assert_eq!(send(&s.app, "PUT", &format!("{trip}/pupils/{child}"), &driver, off).await.0, 204);
     assert_eq!(send(&s.app, "POST", &format!("{trip}/end"), &driver, json!({})).await.0, 204);
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/position"), &driver, here).await.0, 409);
 }
 
 /// A route costing 9,000 a term, with a bus of so many seats.

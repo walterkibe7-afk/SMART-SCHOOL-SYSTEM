@@ -68,7 +68,7 @@ pub async fn start(
 }
 
 /// Refuses a driver anyone else's trip. A trip that does not exist is answered by `running`.
-async fn own_trip(state: &AppState, user: &User, id: &str) -> Result<()> {
+pub(super) async fn own_trip(state: &AppState, user: &User, id: &str) -> Result<()> {
     let bus: Option<String> = sqlx::query_scalar("SELECT bus_id FROM bus_trips WHERE id::text = $1")
         .bind(id)
         .fetch_optional(&state.db)

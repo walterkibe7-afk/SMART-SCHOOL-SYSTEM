@@ -36,6 +36,8 @@ For testing on your own machine, `-DevAccounts` creates one account per role (su
 
 If the database holds made-up teachers (their email ends in `@example.com`), `-TeacherAccounts` gives each a login with that email and a password of its own, listed in `test-accounts.csv` (not committed). Running it again replaces those passwords. `-DriverAccounts` does the same for drivers with `(dummy)` after their name, under the phone number on their bus, listed in `test-driver-accounts.csv`.
 
+To try the app on a phone, for example the driver's location, `-Tunnel` gives it a temporary public HTTPS address through Cloudflare. Anyone who has the address can reach the sign-in page, so use it with made-up data only and close it with `-Stop` when you are done.
+
 Add `-Test` to run the Rust tests, which use temporary PostgreSQL and Redis containers. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
 
 The plan for the backend is in [docs/backend-plan.md](docs/backend-plan.md). Accounts and all school records are in the database. How exams work is in [docs/exams.md](docs/exams.md).
@@ -72,7 +74,7 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 A parent sees only their own children: attendance by lesson, today's bus trips, fee balance and payments, and CAT and exam marks. They can send a note to the class teacher, and nobody else is shown it. The page refreshes every 30 seconds.
 
-Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. While their child waits for the bus or rides it, the parent also sees it move on a map, which says when the bus was last seen if positions stop coming. No GPS tracker is connected yet: `-SimulateBus` pretends to drive the buses that have a trip running, for up to 10 minutes, to try the map. The newest position is kept in Redis, and a trail of one point every 30 seconds in PostgreSQL for 30 days. A pupil appears once their transport request is approved, or an Admin or Registrar sets their bus stop on **Students & Parents**.
+Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. While their child waits for the bus or rides it, the parent also sees it move on a map, which says when the bus was last seen if positions stop coming. The position comes from the driver's phone: while today's trip is open on **My Bus**, the screen sends its location every 10 seconds. The driver must allow location and keep the screen open, and browsers give a location only over HTTPS or on `localhost`. No separate GPS tracker is connected: `-SimulateBus` pretends to drive the buses that have a trip running, for up to 10 minutes, to try the map. The newest position is kept in Redis, and a trail of one point every 30 seconds in PostgreSQL for 30 days. A pupil appears once their transport request is approved, or an Admin or Registrar sets their bus stop on **Students & Parents**.
 
 ## School Transport
 

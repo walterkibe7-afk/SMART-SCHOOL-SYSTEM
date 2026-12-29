@@ -8,8 +8,9 @@
 #   -DriverAccounts   give every dummy driver a login and password, listed in test-driver-accounts.csv
 #   -DummyData  fill a made-up school with families, fees, marks, trips and stock; parent logins go in test-parent-accounts.csv
 #   -SimulateBus  pretend to drive the buses that have a trip running, to try out the live map
-#   -Stop      stop the containers (the data is kept)
-param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DriverAccounts, [switch]$DummyData, [switch]$SimulateBus, [switch]$NoWeb, [int]$WebPort = 3000)
+#   -Tunnel    give the app a temporary public HTTPS address, to try it on a phone
+#   -Stop      stop the containers and close that address (the data is kept)
+param([switch]$Test, [switch]$Stop, [switch]$Tunnel,[switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DriverAccounts, [switch]$DummyData, [switch]$SimulateBus, [switch]$NoWeb, [int]$WebPort = 3000)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $backend = Join-Path $root 'backend'
@@ -62,8 +63,31 @@ function Reset-Ports {
 Start-Podman
 
 if ($Stop) {
+    podman rm --force --ignore mlimani-tunnel | Out-Null
     podman stop --ignore mlimani-web mlimani-api mlimani-redis mlimani-db
     Assert-Ok 'Stopping'
+    return
+}
+if ($Tunnel) {
+    $web = (Test-Container 'mlimani-web') -and ((podman inspect mlimani-web --format '{{.State.Running}}') -eq 'true')
+    if (-not $web) { & $PSCommandPath -WebPort $WebPort }
+    # Cloudflare's quick tunnel: no account, and a new random address each time.
+    podman run -d --replace --name mlimani-tunnel --network $network docker.io/cloudflare/cloudflared:latest `
+        tunnel --no-autoupdate --url http://mlimani-web:3000 | Out-Null
+    Assert-Ok 'Opening the tunnel'
+    $address = $null
+    foreach ($attempt in 1..30) {
+        Start-Sleep -Seconds 2
+        # The tunnel writes to its error stream, which cmd joins without stopping the script.
+        $found = cmd /c "podman logs mlimani-tunnel 2>&1" | Select-String 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1
+        if ($found) { $address = $found.Matches[0].Value; break }
+    }
+    if (-not $address) {
+        podman rm --force mlimani-tunnel | Out-Null
+        throw 'No address came back from the tunnel. Check the internet connection and try again.'
+    }
+    Write-Host "Open on the phone: $address"
+    Write-Host 'Anyone with this address can reach the sign-in page. Close it with -Stop, or: podman rm -f mlimani-tunnel'
     return
 }
 if ($Test) {
