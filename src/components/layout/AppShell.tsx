@@ -56,6 +56,7 @@ const NAV_ITEMS: NavItem[] = [
   { path: '/accounts', label: 'Accounts', icon: UserCog, group: 'Portal' },
   { path: '/audit', label: 'Audit Log', icon: History, group: 'Portal' },
   { path: '/parent', label: 'Parent Portal', icon: HeartHandshake, group: 'Portal' },
+  { path: '/drive', label: 'My Bus', icon: Bus, group: 'Core' },
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -64,6 +65,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  /** Parents and drivers have one screen, so they need no menu. */
+  const oneScreen = role === 'Parent' || role === 'Driver';
 
   const visibleNav = NAV_ITEMS.filter((item) => ROLE_ROUTES[role].includes(item.path));
 
@@ -115,7 +119,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 h-16 px-4 lg:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          {role !== 'Parent' && (
+          {!oneScreen && (
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -164,7 +168,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Body Layout */}
       <div className="flex-1 flex min-w-0">
         {/* Desktop Sidebar */}
-        {role !== 'Parent' && (
+        {!oneScreen && (
           <aside className="hidden lg:flex lg:flex-col w-60 shrink-0 bg-white border-r border-slate-200 p-4 sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto">
             <div className="flex-1">{renderNavLinks()}</div>
             <div className="pt-4 mt-4 border-t border-slate-200 space-y-2">
@@ -179,7 +183,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         )}
 
         {/* Mobile Drawer */}
-        {mobileMenuOpen && role !== 'Parent' && (
+        {mobileMenuOpen && !oneScreen && (
           <div
             className="fixed inset-0 z-50 lg:hidden bg-[#0C1C33]/50 flex"
             onClick={() => setMobileMenuOpen(false)}
@@ -207,7 +211,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Main Viewport */}
         <main
           className={`flex-1 min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-7 ${
-            role !== 'Parent' && mobileBottomItems.length > 1 ? 'pb-24 lg:pb-8' : 'pb-10'
+            !oneScreen && mobileBottomItems.length > 1 ? 'pb-24 lg:pb-8' : 'pb-10'
           }`}
         >
           <div className="max-w-6xl mx-auto">{children}</div>
@@ -215,7 +219,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       {/* Mobile Bottom Nav (non-Parent roles with multiple screens) */}
-      {role !== 'Parent' && mobileBottomItems.length > 1 && (
+      {!oneScreen && mobileBottomItems.length > 1 && (
         <nav
           aria-label="Primary mobile navigation"
           className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 grid h-16"

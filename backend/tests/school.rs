@@ -632,6 +632,56 @@ async fn a_parent_follows_only_their_own_child_on_the_bus() {
     assert!(!pupil["boardedAt"].is_null() && !pupil["droppedAt"].is_null());
 }
 
+#[tokio::test]
+async fn a_driver_sees_and_runs_only_their_own_bus() {
+    let s = school(MONDAY).await;
+    let (child, other) = (s.pupil().await, s.pupil().await);
+    let crew = sign_in(&s.app, &s.db, &format!("crew{}@test.local", unique()), "Transport officer").await;
+    let mine = route_with_bus(&s, &crew, 5).await;
+    let theirs = route_with_bus(&s, &crew, 5).await;
+    for (pupil, route) in [(&child, &mine), (&other, &theirs)] {
+        let body = json!({ "transportRouteId": route });
+        assert_eq!(send(&s.app, "PATCH", &format!("/api/students/{pupil}"), &s.admin, body).await.0, 204);
+    }
+    let seen = s.get(&crew).await;
+    let bus_of = |route: &str| find(&seen["routes"], "id", route).unwrap()["assignedBusId"].as_str().unwrap().to_owned();
+    let (own, foreign) = (bus_of(&mine), bus_of(&theirs));
+    let number = phone();
+    // Written on the bus the way people type it.
+    sqlx::query("UPDATE records SET data = data || jsonb_build_object('driverPhone', $2::text) WHERE id::text = $1")
+        .bind(&own)
+        .bind(format!("0{}", &number[4..]))
+        .execute(&s.db)
+        .await
+        .unwrap();
+    let driver = sign_in(&s.app, &s.db, &number, "Driver").await;
+
+    let seen = s.get(&driver).await;
+    assert_eq!(seen["buses"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["routes"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["students"].as_array().unwrap().len(), 1);
+    assert_eq!(seen["students"][0]["id"], child.as_str());
+    assert_eq!(seen["students"][0]["feeBalanceKES"], 0);
+    assert_eq!(seen["guardians"], json!([]));
+
+    let start = |bus: &str| json!({ "busId": bus, "shift": "Evening" });
+    assert_eq!(send(&s.app, "POST", "/api/trips", &driver, start(&foreign)).await.0, 403);
+    let other_trip = send(&s.app, "POST", "/api/trips", &crew, start(&foreign)).await.1;
+    let other_trip = format!("/api/trips/{}", other_trip["id"].as_str().unwrap());
+    let on = json!({ "status": "On bus" });
+    assert_eq!(send(&s.app, "PUT", &format!("{other_trip}/pupils/{other}"), &driver, on.clone()).await.0, 403);
+    assert_eq!(send(&s.app, "POST", &format!("{other_trip}/end"), &driver, json!({})).await.0, 403);
+
+    let (status, trip, _) = send(&s.app, "POST", "/api/trips", &driver, start(&own)).await;
+    assert_eq!(status, 201);
+    let trip = format!("/api/trips/{}", trip["id"].as_str().unwrap());
+    assert_eq!(s.get(&driver).await["trips"].as_array().unwrap().len(), 1);
+    assert_eq!(send(&s.app, "PUT", &format!("{trip}/pupils/{child}"), &driver, on).await.0, 204);
+    let off = json!({ "status": "Dropped off" });
+    assert_eq!(send(&s.app, "PUT", &format!("{trip}/pupils/{child}"), &driver, off).await.0, 204);
+    assert_eq!(send(&s.app, "POST", &format!("{trip}/end"), &driver, json!({})).await.0, 204);
+}
+
 /// A route costing 9,000 a term, with a bus of so many seats.
 async fn route_with_bus(s: &School, crew: &str, seats: i32) -> String {
     let route = json!({ "name": "Valley", "stopNames": ["Gate", "Clinic"], "morningDeparture": "06:30", "eveningDeparture": "16:10", "termFeeKES": 9000 });
@@ -862,8 +912,20 @@ async fn marks_come_from_the_subject_teacher_and_reach_the_childs_parent() {
     // Parents see nothing until the results are published.
     assert_eq!(s.get(&parent).await["examMarks"], json!([]));
     assert_eq!(s.get(&stranger).await["examMarks"], json!([]));
-    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(Value::Null)).await.0, 204);
+    // Once saved, a teacher can neither change nor clear it.
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(json!(80))).await.0, 409);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score(Value::Null)).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.admin, score(json!(80))).await.0, 204);
+    assert_eq!(send(&s.app, "PUT", &marks, &s.admin, score(Value::Null)).await.0, 204);
     assert_eq!(s.get(&parent).await["examMarks"], json!([]));
+
+    // Absences are the supervisor's on the day. Afterwards the subject teacher may record them too.
+    let absence = format!("/api/exams/{}/absences/{child}", exam["id"].as_str().unwrap());
+    let away = json!({ "absent": true });
+    assert_eq!(send(&s.app, "PUT", &absence, &s.teacher, away.clone()).await.0, 403);
+    let (next_day, _) = router_at(TUESDAY, "12:00").await;
+    assert_eq!(send(&next_day, "PUT", &absence, &elsewhere.teacher, away.clone()).await.0, 403);
+    assert_eq!(send(&next_day, "PUT", &absence, &s.teacher, away).await.0, 204);
 
     let mut later = cat;
     later["date"] = json!(TUESDAY);
@@ -899,13 +961,15 @@ async fn a_paper_is_supervised_marked_and_submitted() {
 
     let absence = format!("{paper}/absences/{child}");
     let away = json!({ "absent": true });
-    assert_eq!(send(&s.app, "PUT", &absence, &s.teacher, away.clone()).await.0, 403);
+    // The paper was days ago, so its subject teacher may record this as well as the supervisor.
+    assert_eq!(send(&s.app, "PUT", &absence, &s.teacher, away.clone()).await.0, 204);
     assert_eq!(send(&s.app, "PUT", &absence, &invigilator, away).await.0, 204);
     let score = json!({ "studentId": child, "score": 60 });
     let marks = format!("{paper}/marks");
     assert_eq!(send(&s.app, "PUT", &marks, &invigilator, score.clone()).await.0, 403);
     assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score.clone()).await.0, 409);
-    assert_eq!(send(&s.app, "PUT", &absence, &invigilator, json!({ "absent": false })).await.0, 204);
+    assert_eq!(send(&s.app, "PUT", &absence, &invigilator, json!({ "absent": false })).await.0, 403);
+    assert_eq!(send(&s.app, "PUT", &absence, &officer, json!({ "absent": false })).await.0, 204);
 
     // Nothing is submitted while a pupil of the class has neither a mark nor an absence.
     let submit = format!("{paper}/submit");
@@ -936,7 +1000,9 @@ async fn a_paper_is_supervised_marked_and_submitted() {
         let reopen = format!("{paper}/reopen");
         assert_eq!(send(&s.app, "POST", &reopen, &s.teacher, json!({})).await.0, 403);
         assert_eq!(send(&s.app, "POST", &reopen, &officer, json!({})).await.0, 204);
-        assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score).await.0, 204);
+        // Reopened or not, a saved mark is the exams office's to change.
+        assert_eq!(send(&s.app, "PUT", &marks, &s.teacher, score.clone()).await.0, 409);
+        assert_eq!(send(&s.app, "PUT", &marks, &officer, score).await.0, 204);
     } else {
         assert_eq!(status, 409, "{body}");
     }

@@ -49,11 +49,11 @@ const APPROVAL_LIMIT: f64 = 50_000.0;
 const LOAN_DAYS: i64 = 14;
 
 const KINDS: &[Kind] = &[
-    Kind { name: "buses", area: "Transport", keepers: TRANSPORT, readers: &["Parent"], newest_first: false, fields: &[
+    Kind { name: "buses", area: "Transport", keepers: TRANSPORT, readers: &["Parent", "Driver"], newest_first: false, fields: &[
         ("regNumber", Text), ("model", Text), ("capacity", Number), ("driverName", Text), ("driverPhone", Text),
         ("conductorName", Maybe), ("insuranceExpiry", Date), ("inspectionExpiry", Date), ("routeId", Maybe),
     ] },
-    Kind { name: "routes", area: "Transport", keepers: TRANSPORT, readers: &["Registrar", "Parent"], newest_first: false, fields: &[
+    Kind { name: "routes", area: "Transport", keepers: TRANSPORT, readers: &["Registrar", "Parent", "Driver"], newest_first: false, fields: &[
         ("name", Text), ("morningDeparture", Text), ("eveningDeparture", Text),
         ("termFeeKES", Number), ("assignedBusId", Maybe),
     ] },

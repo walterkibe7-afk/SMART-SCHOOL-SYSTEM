@@ -225,7 +225,7 @@ export const AccountsPage: React.FC = () => {
           <Field label="Full name">
             <input value={name} onChange={(e) => setName(e.target.value)} required className={inputClass} />
           </Field>
-          <Field label="Email or phone number" hint="Staff: email. Parents: phone number.">
+          <Field label="Email or phone number" hint="Staff: email. Parents: phone number. Drivers: the driver phone on their bus.">
             <input value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="off" className={inputClass} />
           </Field>
           <Field label="Role" hint="Admin accounts can only be made on the server computer.">

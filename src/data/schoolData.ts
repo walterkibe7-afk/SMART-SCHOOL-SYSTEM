@@ -16,7 +16,8 @@ export type UserRole =
   | 'Sports master'
   | 'Store keeper'
   | 'Librarian'
-  | 'Parent';
+  | 'Parent'
+  | 'Driver';
 
 export const ALL_ROLES: UserRole[] = [
   'Admin',
@@ -30,6 +31,7 @@ export const ALL_ROLES: UserRole[] = [
   'Store keeper',
   'Librarian',
   'Parent',
+  'Driver',
 ];
 
 export type GradeLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -791,6 +793,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
   'Store keeper': ['/uniform', '/books'],
   Librarian: ['/library'],
   Parent: ['/parent'],
+  Driver: ['/drive'],
 };
 
 export const ROLE_HOME: Record<UserRole, string> = {
@@ -805,6 +808,7 @@ export const ROLE_HOME: Record<UserRole, string> = {
   'Store keeper': '/uniform',
   Librarian: '/library',
   Parent: '/parent',
+  Driver: '/drive',
 };
 
 // ============================================================================

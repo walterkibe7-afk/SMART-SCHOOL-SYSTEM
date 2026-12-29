@@ -5,10 +5,11 @@
 #   -CreateAdmin  make an Admin account (the app must be running)
 #   -DevAccounts  make one local test account per role (the app must be running)
 #   -TeacherAccounts  give every dummy teacher (@example.com) a login and password, listed in test-accounts.csv
+#   -DriverAccounts   give every dummy driver a login and password, listed in test-driver-accounts.csv
 #   -DummyData  fill a made-up school with families, fees, marks, trips and stock; parent logins go in test-parent-accounts.csv
 #   -SimulateBus  pretend to drive the buses that have a trip running, to try out the live map
 #   -Stop      stop the containers (the data is kept)
-param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DummyData, [switch]$SimulateBus, [switch]$NoWeb, [int]$WebPort = 3000)
+param([switch]$Test, [switch]$Stop, [switch]$CreateAdmin, [switch]$DevAccounts, [switch]$TeacherAccounts, [switch]$DriverAccounts, [switch]$DummyData, [switch]$SimulateBus, [switch]$NoWeb, [int]$WebPort = 3000)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $backend = Join-Path $root 'backend'
@@ -90,7 +91,7 @@ if ($Test) {
     return
 }
 # The account commands need the app running; start it if it is not.
-if ($CreateAdmin -or $DevAccounts -or $TeacherAccounts -or $DummyData -or $SimulateBus) {
+if ($CreateAdmin -or $DevAccounts -or $TeacherAccounts -or $DriverAccounts -or $DummyData -or $SimulateBus) {
     $running = (Test-Container 'mlimani-api') -and ((podman inspect mlimani-api --format '{{.State.Running}}') -eq 'true')
     $database = (Test-Container 'mlimani-db') -and ((podman inspect mlimani-db --format '{{.State.Running}}') -eq 'true')
     if (-not ($running -and $database)) { & $PSCommandPath -WebPort $WebPort }
@@ -117,6 +118,13 @@ if ($TeacherAccounts) {
     Assert-Ok 'Creating the teacher accounts'
     Set-Content -Path (Join-Path $root 'test-accounts.csv') -Encoding utf8 -Value (@('email,password,name') + $lines)
     Write-Host "$(@($lines).Count) teacher logins are listed in test-accounts.csv"
+    return
+}
+if ($DriverAccounts) {
+    $lines = podman exec mlimani-api school-api dummy-driver-accounts
+    Assert-Ok 'Creating the driver accounts'
+    Set-Content -Path (Join-Path $root 'test-driver-accounts.csv') -Encoding utf8 -Value (@('phone,password,name') + $lines)
+    Write-Host "$(@($lines).Count) driver logins are listed in test-driver-accounts.csv"
     return
 }
 if ($DevAccounts) {

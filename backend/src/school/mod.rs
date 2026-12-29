@@ -19,7 +19,7 @@ mod trips;
 mod write;
 
 use crate::{
-    auth::User,
+    auth::{self, User},
     error::{reject, Error, Result},
     AppState,
 };
@@ -116,6 +116,15 @@ async fn own_records(db: &PgPool, table: &'static str, user: &User) -> Result<Ve
         }
     };
     Ok(sqlx::query_scalar(query).bind(&user.username).fetch_all(db).await?)
+}
+
+/// The buses whose driver's phone number is the one this account signs in with.
+async fn own_buses(db: &PgPool, user: &User) -> Result<Vec<String>> {
+    let buses: Vec<(String, String)> =
+        sqlx::query_as("SELECT id::text, coalesce(data->>'driverPhone', '') FROM records WHERE kind = 'buses'")
+            .fetch_all(db)
+            .await?;
+    Ok(buses.into_iter().filter(|(_, phone)| auth::normalise_username(phone) == user.username).map(|(id, _)| id).collect())
 }
 
 /// A child has one family account, shared by both parents.

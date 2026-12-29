@@ -20,6 +20,7 @@ const MARKERS: [&str; 3] = ["Admin", "Exams officer", "Teacher"];
 const OFFICE: [&str; 2] = ["Admin", "Exams officer"];
 /// Held while papers are added, so two people cannot both take the same hour.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtext('exam timetable'))";
+const SAVED: &str = "A saved mark is locked. Ask the exams office to correct it.";
 /// Enough for every paper of a long exam week.
 const MOST_PAPERS: usize = 40;
 
@@ -380,8 +381,12 @@ pub async fn absence(
         return reject(StatusCode::BAD_REQUEST, "Fill in every required field.");
     };
     let paper = paper(&state, &id).await?;
+    // After the day of the paper its subject teacher may too, or they could never submit their marks.
     if user.role == "Teacher" && !own_records(&state.db, "teachers", &user).await?.contains(&paper.supervisor) {
-        return reject(StatusCode::FORBIDDEN, "Only the supervisor of this paper records who is absent.");
+        if paper.day >= today(&state).to_string() {
+            return reject(StatusCode::FORBIDDEN, "Only the supervisor of this paper records who is absent.");
+        }
+        must_teach(&state, &user, paper.grade, &paper.stream, &paper.subject).await?;
     }
     paper.open(&state)?;
     let found: Option<(String, bool)> = sqlx::query_as(
@@ -410,6 +415,8 @@ pub async fn absence(
         .bind(&user.name)
         .execute(&state.db)
         .await?;
+    } else if user.role == "Teacher" {
+        return reject(StatusCode::FORBIDDEN, "A saved absence is locked. Ask the exams office to correct it.");
     } else {
         sqlx::query("DELETE FROM exam_absences WHERE exam_id::text = $1 AND student_id::text = $2")
             .bind(&id)
@@ -497,6 +504,11 @@ pub async fn mark(
     let paper = paper(&state, &id).await?;
     must_teach(&state, &user, paper.grade, &paper.stream, &paper.subject).await?;
     paper.open(&state)?;
+    // A teacher only fills in what is missing. Changing what is saved is for the exams office.
+    let teacher = user.role == "Teacher";
+    if teacher && body["score"].is_null() {
+        return reject(StatusCode::FORBIDDEN, SAVED);
+    }
     if absent && !body["score"].is_null() {
         return reject(StatusCode::CONFLICT, "This pupil is marked absent from this paper.");
     }
@@ -512,17 +524,21 @@ pub async fn mark(
         let Some(score) = score.as_f64().filter(|s| (0.0..=100.0).contains(s)) else {
             return reject(StatusCode::BAD_REQUEST, "Enter a score from 0 to 100.");
         };
-        sqlx::query(
+        let saved = sqlx::query(
             "INSERT INTO exam_marks (exam_id, student_id, score, entered_by) VALUES ($1::text::uuid, $2::text::uuid, $3::float8::numeric(4,1), $4)
              ON CONFLICT (exam_id, student_id)
-             DO UPDATE SET score = excluded.score, entered_by = excluded.entered_by, entered_at = now()",
+             DO UPDATE SET score = excluded.score, entered_by = excluded.entered_by, entered_at = now() WHERE NOT $5",
         )
         .bind(&id)
         .bind(&student)
         .bind(score)
         .bind(&user.name)
+        .bind(teacher)
         .execute(&state.db)
         .await?;
+        if saved.rows_affected() == 0 {
+            return reject(StatusCode::CONFLICT, SAVED);
+        }
         score.to_string()
     };
     record(&state, &user, "Exams", "Mark Entered", &format!("{admission} · {}: {shown}", paper.label())).await?;
