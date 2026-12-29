@@ -754,6 +754,32 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
         assert_eq!(pupil["transportFeeKES"].as_f64(), Some(9000.0));
     }
 
+    // Brothers and sisters cannot be split across routes, by the parent or by the office.
+    assert_eq!(ask(&parent, json!([one]), &elsewhere, Value::Null).await.0, 409);
+    let patch = async |body: Value| send(&s.app, "PATCH", &format!("/api/students/{one}"), &s.admin, body).await.0;
+    let third = route_with_bus(&s, &crew, 5).await;
+    assert_eq!(patch(json!({ "transportRouteId": third })).await, 409);
+    assert_eq!(patch(json!({ "transportRouteId": third, "moveFamily": true })).await, 204);
+    for id in [&one, &two] {
+        assert_eq!(child(id).await["transportRouteId"], third.as_str());
+    }
+    assert_eq!(patch(json!({ "stopId": gate, "moveFamily": true })).await, 204);
+    assert_eq!(child(&two).await["transportRouteId"], route.as_str());
+
+    // An open trip follows a change of route, but nobody is taken off it while aboard.
+    let bus = find(&s.get(&crew).await["routes"], "id", &route).unwrap()["assignedBusId"].clone();
+    let body = json!({ "busId": bus, "shift": "Morning" });
+    let trip = send(&s.app, "POST", "/api/trips", &crew, body).await.1["id"].as_str().unwrap().to_owned();
+    let mark = format!("/api/trips/{trip}/pupils/{one}");
+    assert_eq!(send(&s.app, "PUT", &mark, &crew, json!({ "status": "On bus" })).await.0, 204);
+    let away = json!({ "transportRouteId": third, "moveFamily": true });
+    assert_eq!(patch(away.clone()).await, 409);
+    assert_eq!(send(&s.app, "PUT", &mark, &crew, json!({ "status": "Waiting" })).await.0, 204);
+    assert_eq!(patch(away).await, 204);
+    let trips = s.get(&crew).await["trips"].clone();
+    assert_eq!(find(&trips, "id", &trip).unwrap()["pupils"], json!([]));
+    assert_eq!(patch(json!({ "stopId": gate, "moveFamily": true })).await, 204);
+
     // Another stop on the same route takes no seat and adds no charge.
     let (_, id) = ask(&parent, json!([one]), &clinic, Value::Null).await;
     assert_eq!(decide(&id, yes).await, 204);

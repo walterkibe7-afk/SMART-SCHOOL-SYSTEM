@@ -89,6 +89,14 @@ pub async fn admit(State(state): State<AppState>, Extension(user): Extension<Use
     created(json!({ "id": id, "admissionNumber": admission, "name": name, "grade": grade, "stream": stream }))
 }
 
+/// Who changes route: the pupil, or with `moveFamily` every sibling on a bus too.
+async fn moving(tx: &mut sqlx::PgConnection, body: &Value, id: &str) -> Result<Vec<String>> {
+    if body["moveFamily"] == true {
+        return transport::riding_family(tx, id).await;
+    }
+    Ok(vec![id.to_owned()])
+}
+
 /// Status, guardians, home, bus route and KEMIS details.
 pub async fn update_student(
     State(state): State<AppState>,
@@ -121,17 +129,28 @@ pub async fn update_student(
         let route = optional(&body, "transportRouteId", 60)?;
         if route.is_empty() {
             // Leaving the bus does not refund the term. An Admin can take the charge off below.
+            transport::leave_trips(&mut tx, std::slice::from_ref(&id), "").await?;
             sqlx::query("UPDATE students SET transport_route_id = NULL, stop_id = NULL, evening_stop_id = NULL WHERE id::text = $1").bind(&id).execute(&mut *tx).await?;
         } else {
-            transport::join(&mut tx, std::slice::from_ref(&id), &route, None).await?;
+            let family = moving(&mut tx, &body, &id).await?;
+            transport::join(&mut tx, &family, &route, None).await?;
         }
         changes.push("bus route".into());
     }
     // A stop says which route it is on.
     if body.get("stopId").is_some() {
         let stops = transport::stops_in(&mut tx, &body).await?;
+        // The others change route with them, and are given their own stops afterwards.
+        let family = moving(&mut tx, &body, &id).await?;
+        if family.len() > 1 {
+            transport::join(&mut tx, &family, &stops.route, None).await?;
+        }
         transport::join(&mut tx, std::slice::from_ref(&id), &stops.route, Some(&stops)).await?;
         changes.push("bus stop".into());
+    }
+    // Linking a guardian or bringing a pupil back can make brothers and sisters of two riders.
+    if body.get("guardianIds").is_some() || body.get("status").is_some() {
+        transport::same_route(&mut tx, std::slice::from_ref(&id)).await?;
     }
     if body["removeTransportCharge"] == true {
         allow(&user, &["Admin"])?;

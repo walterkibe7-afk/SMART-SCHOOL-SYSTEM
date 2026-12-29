@@ -91,13 +91,16 @@ export const RequestsTab: React.FC = () => {
               {shown.free === undefined ? 'This route has no bus yet.' : `Seats needed: ${shown.joining}. Free: ${shown.free}.`}{' '}
               {shown.joining > 0 ? `Adds ${formatKES(shown.joining * (shown.route?.termFeeKES ?? 0))} for this term.` : 'No new charge.'}
             </p>
+            {open!.apart.length > 0 && (
+              <p className="p-3 bg-[#FDF6EC] rounded-lg text-[#0C1C33]">Cannot approve: {open!.apart.join(', ')}. The parent must ask for all their children who ride the bus.</p>
+            )}
             <Field label="Reason" hint="Needed when declining. The parent sees it.">
               <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={inputClass} />
             </Field>
             {error && <p role="alert" className="font-medium text-[#B91C1C]">{error}</p>}
             <div className="flex justify-end gap-2">
               <Button variant="secondary" disabled={busy} onClick={() => void decide('Declined')}>Decline</Button>
-              <Button disabled={busy} onClick={() => void decide('Approved')}>Approve</Button>
+              <Button disabled={busy || open!.apart.length > 0} onClick={() => void decide('Approved')}>Approve</Button>
             </div>
           </div>
         )}

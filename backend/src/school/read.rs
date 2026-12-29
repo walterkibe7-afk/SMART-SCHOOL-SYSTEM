@@ -179,7 +179,13 @@ FROM bus_trips t WHERE t.date > ($1::text[])[1]::date - 30"#;
 const TRANSPORT_REQUESTS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', q.id, 'studentIds', (SELECT coalesce(json_agg(p.student_id), '[]') FROM transport_request_pupils p WHERE p.request_id = q.id),
-    'routeId', q.route_id, 'stopId', q.stop_id, 'eveningStopId', q.evening_stop_id,
+    'routeId', q.route_id, 'stopId', q.stop_id,
+    'apart', (SELECT coalesce(json_agg(DISTINCT s.name || ' rides ' || (r.data->>'name')), '[]')
+        FROM transport_request_pupils p JOIN student_guardians a ON a.student_id = p.student_id
+        JOIN student_guardians b ON b.guardian_id = a.guardian_id JOIN students s ON s.id = b.student_id
+        JOIN records r ON r.id::text = s.transport_route_id::text
+        WHERE p.request_id = q.id AND s.status = 'Active' AND s.transport_route_id::text <> q.route_id::text
+            AND NOT EXISTS (SELECT 1 FROM transport_request_pupils x WHERE x.request_id = q.id AND x.student_id = s.id)), 'eveningStopId', q.evening_stop_id,
     'status', q.status, 'reason', q.reason, 'requestedBy', q.requested_by, 'requestedAt', q.requested_at
 ) ORDER BY q.requested_at DESC), '[]')::text FROM transport_requests q"#;
 

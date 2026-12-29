@@ -157,6 +157,63 @@ pub async fn stops_in(tx: &mut sqlx::PgConnection, body: &Value) -> Result<Stops
     Ok(Stops { route: routes[0].0.clone(), morning, evening })
 }
 
+/// Brothers and sisters who ride the bus ride the same route: a family pays for one, never two.
+pub async fn same_route(tx: &mut sqlx::PgConnection, students: &[String]) -> Result<()> {
+    let (split,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM students me JOIN student_guardians a ON a.student_id = me.id
+         JOIN student_guardians b ON b.guardian_id = a.guardian_id JOIN students s ON s.id = b.student_id
+         WHERE me.id::text = ANY($1) AND me.status = 'Active' AND s.status = 'Active'
+             AND me.transport_route_id <> s.transport_route_id)",
+    )
+    .bind(students)
+    .fetch_one(tx)
+    .await?;
+    if split {
+        return reject(StatusCode::CONFLICT, "Brothers and sisters ride the same route. Move all of them together.");
+    }
+    Ok(())
+}
+
+/// The pupil and every brother and sister who already rides a bus.
+pub async fn riding_family(tx: &mut sqlx::PgConnection, student: &str) -> Result<Vec<String>> {
+    let mut family: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT s.id::text FROM students me JOIN student_guardians a ON a.student_id = me.id
+         JOIN student_guardians b ON b.guardian_id = a.guardian_id JOIN students s ON s.id = b.student_id
+         WHERE me.id::text = $1 AND s.status = 'Active' AND s.transport_route_id IS NOT NULL",
+    )
+    .bind(student)
+    .fetch_all(tx)
+    .await?;
+    if !family.iter().any(|id| id == student) {
+        family.push(student.to_owned());
+    }
+    Ok(family)
+}
+
+/// Takes pupils who are leaving a route off its open trips. Nobody is taken off while marked as aboard.
+pub async fn leave_trips(tx: &mut sqlx::PgConnection, students: &[String], route: &str) -> Result<()> {
+    let (aboard,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM bus_trip_pupils p JOIN bus_trips t ON t.id = p.trip_id
+         WHERE t.ended_at IS NULL AND t.route_id <> $2 AND p.status = 'On bus' AND p.student_id::text = ANY($1))",
+    )
+    .bind(students)
+    .bind(route)
+    .fetch_one(&mut *tx)
+    .await?;
+    if aboard {
+        return reject(StatusCode::CONFLICT, "This pupil is on a bus now. Change the route after the trip.");
+    }
+    sqlx::query(
+        "DELETE FROM bus_trip_pupils p USING bus_trips t WHERE t.id = p.trip_id AND t.ended_at IS NULL
+             AND t.route_id <> $2 AND p.student_id::text = ANY($1)",
+    )
+    .bind(students)
+    .bind(route)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// Puts pupils on a route together, or none of them, and charges its fee for this term to those who are new
 /// to it. Someone new to it has no stop until one is given.
 pub async fn join(tx: &mut sqlx::PgConnection, students: &[String], route: &str, stops: Option<&Stops>) -> Result<()> {
@@ -183,6 +240,7 @@ pub async fn join(tx: &mut sqlx::PgConnection, students: &[String], route: &str,
         if free.is_some_and(|free| free < newcomers.len() as f64) {
             return reject(StatusCode::CONFLICT, "The bus on this route does not have enough free seats.");
         }
+        leave_trips(&mut *tx, &newcomers, route).await?;
         sqlx::query(
             "UPDATE students SET transport_route_id = $2, transport_fee = $3::float8::numeric(12,2),
                  stop_id = NULL, evening_stop_id = NULL WHERE id::text = ANY($1)",
@@ -198,10 +256,10 @@ pub async fn join(tx: &mut sqlx::PgConnection, students: &[String], route: &str,
             .bind(students)
             .bind(&stops.morning)
             .bind(&stops.evening)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
     }
-    Ok(())
+    same_route(tx, students).await
 }
 
 /// A parent asks for a stop, for one or more of their children at once.
@@ -243,6 +301,19 @@ pub async fn request(
         return reject(StatusCode::CONFLICT, "A request is already waiting for one of these children. Cancel it to send another.");
     }
     let stops = stops_in(&mut tx, &body).await?;
+    let (left_behind,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM students me JOIN student_guardians a ON a.student_id = me.id
+         JOIN student_guardians b ON b.guardian_id = a.guardian_id JOIN students s ON s.id = b.student_id
+         WHERE me.id::text = ANY($1) AND s.status = 'Active' AND s.transport_route_id <> $2
+             AND NOT s.id::text = ANY($1))",
+    )
+    .bind(&students)
+    .bind(&stops.route)
+    .fetch_one(&mut *tx)
+    .await?;
+    if left_behind {
+        return reject(StatusCode::CONFLICT, "Brothers and sisters ride the same route. Choose all your children who ride the bus.");
+    }
     // Another family's gate gets the same answer as a stop that does not exist.
     let (hidden,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM route_stops p WHERE p.private AND p.id::text = ANY($1) AND NOT EXISTS

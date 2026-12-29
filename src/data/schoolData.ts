@@ -328,6 +328,8 @@ export interface TransportRequest {
   stopId: string | null;
   /** Null when it is the same as the morning's. */
   eveningStopId: string | null;
+  /** Brothers and sisters outside the request who ride another route. */
+  apart: string[];
   status: 'Pending' | 'Approved' | 'Declined' | 'Cancelled';
   reason: string;
   requestedBy: string;
@@ -957,6 +959,8 @@ const OWN_ROUTES: Partial<Record<RecordKey, string>> = {
 };
 
 export interface StudentPatch {
+  /** Takes the brothers and sisters on a bus to the new route too. */
+  moveFamily?: boolean;
   guardianIds?: string[];
   transportRouteId?: string | null;
   /** Also puts the pupil on the stop's route. */
