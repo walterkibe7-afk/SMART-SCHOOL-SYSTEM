@@ -250,6 +250,16 @@ pub async fn join(tx: &mut sqlx::PgConnection, students: &[String], route: &str,
         .bind(fee)
         .execute(&mut *tx)
         .await?;
+        // A trip already open on this route picks them up too, as not yet aboard.
+        sqlx::query(
+            "INSERT INTO bus_trip_pupils (trip_id, student_id) SELECT t.id, s.id FROM bus_trips t, students s
+                 WHERE t.ended_at IS NULL AND t.route_id = $2 AND s.id::text = ANY($1) AND s.status = 'Active'
+                 ON CONFLICT DO NOTHING",
+        )
+        .bind(&newcomers)
+        .bind(route)
+        .execute(&mut *tx)
+        .await?;
     }
     if let Some(stops) = stops {
         sqlx::query("UPDATE students SET stop_id = $2::text::uuid, evening_stop_id = $3::text::uuid WHERE id::text = ANY($1)")

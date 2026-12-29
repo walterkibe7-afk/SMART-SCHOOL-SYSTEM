@@ -778,7 +778,12 @@ async fn a_family_asks_for_a_stop_together_and_is_charged_once() {
     assert_eq!(patch(away).await, 204);
     let trips = s.get(&crew).await["trips"].clone();
     assert_eq!(find(&trips, "id", &trip).unwrap()["pupils"], json!([]));
+    // Coming back, they are on the open trip again, waiting to be picked up.
     assert_eq!(patch(json!({ "stopId": gate, "moveFamily": true })).await, 204);
+    let trips = s.get(&crew).await["trips"].clone();
+    let aboard = find(&trips, "id", &trip).unwrap()["pupils"].as_array().unwrap().clone();
+    assert_eq!(aboard.len(), 2);
+    assert!(aboard.iter().all(|p| p["status"] == "Waiting"));
 
     // Another stop on the same route takes no seat and adds no charge.
     let (_, id) = ask(&parent, json!([one]), &clinic, Value::Null).await;
