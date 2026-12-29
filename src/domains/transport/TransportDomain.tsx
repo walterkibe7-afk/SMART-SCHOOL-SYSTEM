@@ -13,30 +13,26 @@ import {
   Modal,
   PageHeader,
   SegmentedTabs,
-  StatCard,
   StatusLabel,
   inputClass,
 } from '../../components/ui';
 import { RecordForm } from '../../components/ui/RecordForm';
 import { RequestsTab } from './RequestsTab';
 import { RouteStops } from './RouteStops';
+import { TodayTab } from './TodayTab';
 import { TripsTab } from './TripsTab';
 
-type Tab = 'buses' | 'routes' | 'requests' | 'trips';
+type Tab = 'today' | 'buses' | 'routes' | 'requests' | 'trips';
 
 export const TransportDomain: React.FC = () => {
   const { state, addRecord, startTrip, updateBusExpiry } = useSchool();
   const [tripError, setTripError] = useState('');
-  const [tab, setTab] = useState<Tab>('buses');
+  const [tab, setTab] = useState<Tab>('today');
   const [tripOpen, setTripOpen] = useState(false);
   const [stopsOf, setStopsOf] = useState('');
   const openRoute = state.routes.find((r) => r.id === stopsOf);
   const [busId, setBusId] = useState('');
   const [shift, setShift] = useState<'Morning' | 'Evening'>('Morning');
-
-  const expiringSoon = state.buses.filter(
-    (b) => daysUntil(b.insuranceExpiry) <= 30 || daysUntil(b.inspectionExpiry) <= 30,
-  ).length;
 
   const start = async () => {
     const res = await startTrip(busId, shift);
@@ -49,7 +45,7 @@ export const TransportDomain: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Transport"
-        subtitle="School buses, routes, drivers, trip log, and compliance expiry"
+        subtitle="Where each bus is today, and what needs fixing"
         domain="transport"
         action={
           <>
@@ -102,14 +98,9 @@ export const TransportDomain: React.FC = () => {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard label="Active buses" value={String(state.buses.length)} sublabel="Isuzu & Coaster fleet" />
-        <StatCard label="Routes" value={String(state.routes.length)} sublabel="Morning & evening shifts" />
-        <StatCard label="Compliance due ≤30d" value={String(expiringSoon)} severity={expiringSoon > 0 ? 'red' : 'green'} />
-      </div>
-
       <SegmentedTabs
         tabs={[
+          { id: 'today', label: 'Today' },
           { id: 'buses', label: 'Buses & Drivers', count: state.buses.length },
           { id: 'routes', label: 'Routes', count: state.routes.length },
           { id: 'requests', label: 'Requests', count: state.transportRequests.filter((r) => r.status === 'Pending').length },
@@ -119,6 +110,7 @@ export const TransportDomain: React.FC = () => {
         onChange={(id) => setTab(id as Tab)}
       />
 
+      {tab === 'today' && <TodayTab />}
       {tab === 'buses' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {state.buses.map((b) => {

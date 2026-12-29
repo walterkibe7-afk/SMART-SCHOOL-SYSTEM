@@ -34,7 +34,9 @@ For a made-up school to try, `-DummyData` adds families, fees, exams and marks, 
 
 For testing on your own machine, `-DevAccounts` creates one account per role (such as `teacher@dev.test`; the parent is `+254700000000`). Their shared password is `DEV_ACCOUNT_PASSWORD` in `.env`.
 
-If the database holds made-up teachers (their email ends in `@example.com`), `-TeacherAccounts` gives each a login with that email and a password of its own, listed in `test-accounts.csv` (not committed). Running it again replaces those passwords.
+If the database holds made-up teachers (their email ends in `@example.com`), `-TeacherAccounts` gives each a login with that email and a password of its own, listed in `test-accounts.csv` (not committed). Running it again replaces those passwords. `-DriverAccounts` does the same for drivers with `(dummy)` after their name, under the phone number on their bus, listed in `test-driver-accounts.csv`.
+
+To try the app on a phone, for example the driver's location, `-Tunnel` gives it a temporary public HTTPS address through Cloudflare. Anyone who has the address can reach the sign-in page, so use it with made-up data only and close it with `-Stop` when you are done.
 
 Add `-Test` to run the Rust tests, which use temporary PostgreSQL and Redis containers. With [Bun](https://bun.sh) installed you can instead use `bun run backend` with `bun run dev`, and `bun run lint` to type-check.
 
@@ -58,7 +60,7 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 - **Single data layer (`src/data/schoolData.ts`)**: All TypeScript types, formatters (`KES`, `DD/MM/YYYY`, `Africa/Nairobi`), audit logging, and React Context state live in one file so a real backend API can replace it later.
 - **One folder per domain (`src/domains/*`)**: `admin`, `registration`, `finance`, `teachers`, `transport`, `students`, `kitchen`, `sports`, `uniform`, `books`, `library`, `exams`, and `parent`.
 - **Shared UI (`src/components/ui`)**: Reusable touch-friendly components designed for fast loading and calm contrast (`>= 44px` mobile hit targets).
-- **Role-based route guards (`src/components/layout/RoleGuard.tsx`)**: Enforces screen and navigation visibility across all 11 roles (`Admin`, `Registrar`, `Teacher`, `Bursar`, `Exams officer`, `Transport officer`, `Kitchen manager`, `Sports master`, `Store keeper`, `Librarian`, `Parent`).
+- **Role-based route guards (`src/components/layout/RoleGuard.tsx`)**: Enforces screen and navigation visibility across all 12 roles (`Admin`, `Registrar`, `Teacher`, `Bursar`, `Exams officer`, `Transport officer`, `Kitchen manager`, `Sports master`, `Store keeper`, `Librarian`, `Parent`, `Driver`). A Driver signs in with the phone number written on their bus and gets one screen, **My Bus**, to run its trips.
 
 ## Class Registration Highlights
 
@@ -72,17 +74,17 @@ Select-String -Path logs\*.log -Pattern '"level":"error"'  # errors only
 
 A parent sees only their own children: attendance by lesson, today's bus trips, fee balance and payments, and CAT and exam marks. They can send a note to the class teacher, and nobody else is shown it. The page refreshes every 30 seconds.
 
-Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. While their child waits for the bus or rides it, the parent also sees it move on a map, which says when the bus was last seen if positions stop coming. No GPS tracker is connected yet: `-SimulateBus` pretends to drive the buses that have a trip running, for up to 10 minutes, to try the map. The newest position is kept in Redis, and a trail of one point every 30 seconds in PostgreSQL for 30 days. A pupil appears once their transport request is approved, or an Admin or Registrar sets their bus stop on **Students & Parents**.
+Bus progress comes from the Transport officer, who starts a trip under **Transport** and marks each pupil on and off. While their child waits for the bus or rides it, the parent also sees it move on a map, which says when the bus was last seen if positions stop coming. The position comes from the driver's phone: while today's trip is open on **My Bus**, the screen sends its location every 10 seconds. The driver must allow location and keep the screen open, and browsers give a location only over HTTPS or on `localhost`. No separate GPS tracker is connected: `-SimulateBus` pretends to drive the buses that have a trip running, for up to 10 minutes, to try the map. The newest position is kept in Redis, and a trail of one point every 30 seconds in PostgreSQL for 30 days. A pupil appears once their transport request is approved, or an Admin or Registrar sets their bus stop on **Students & Parents**.
 
 ## School Transport
 
-- **Stops**: Every route has fixed stops. The Transport officer adds them under **Transport → Routes → Stops** and pins each on the map once. A family's own gate can be a private stop, which other parents never see. A stop in use cannot be removed.
+- **Areas**: Every route lists the areas it serves, kept as stops. The Transport officer adds them under **Transport → Routes → Stops** and can pin each on the map, so a parent's map opens there. A stop can be private, which other parents never see. A stop in use cannot be removed.
 - **Office**: An Admin or Registrar chooses a pupil's stop on **Students & Parents**, which also sets the route. If a brother or sister already rides, their stop is offered. A stop is kept from term to term.
-- **Request**: A parent picks a stop from the list, a different evening stop on the same route if needed, and which of their children it is for. Nobody is asked for a pin.
+- **Request**: A parent asks once for each child: the area, the pick-up and drop-off point pinned inside it, and which of their children it is for. Once a child rides, only the school changes either.
 - **Approval**: The Transport officer decides under **Transport → Requests**. The route needs a bus with a free seat for every child on the request, so a family is never split.
-- **Home**: Optional. The Registrar can pin where a pupil lives when admitting them or later. The bus does not use it.
+- **Pick-up point**: The parent's pin is kept as the home of their children, and brothers and sisters share it. Only the school changes it once a child rides. A parent whose child the school put on the bus without one can pin it once. The Admin or Registrar can set it on **Students & Parents**.
 - **Charge**: Joining a route adds its term fee to the pupil's fees, kept apart from the grade's fee. Each new term charges those still on a route. Leaving the bus keeps the term's charge until an Admin removes it. Pupils who were on a route before this was added are first charged next term.
-- **Privacy**: Homes are shown only to Admins, the Registrar and the child's own parent. The Transport officer sees which stop each pupil uses. The map pictures come from OpenStreetMap, which can see which area is viewed but not whose home it is.
+- **Privacy**: Pick-up points are shown to Admins, the Registrar, the child's own parent, and, for pupils who ride or are asking to, the Transport officer. A driver sees only those on their own bus. The map pictures come from OpenStreetMap, which can see which area is viewed but not whose home it is.
 
 ## What Is Not Connected Yet
 

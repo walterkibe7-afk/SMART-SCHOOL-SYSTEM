@@ -16,7 +16,8 @@ export type UserRole =
   | 'Sports master'
   | 'Store keeper'
   | 'Librarian'
-  | 'Parent';
+  | 'Parent'
+  | 'Driver';
 
 export const ALL_ROLES: UserRole[] = [
   'Admin',
@@ -30,6 +31,7 @@ export const ALL_ROLES: UserRole[] = [
   'Store keeper',
   'Librarian',
   'Parent',
+  'Driver',
 ];
 
 export type GradeLevel = 1 | 2 | 3 | 4 | 5 | 6;
@@ -326,6 +328,10 @@ export interface TransportRequest {
   stopId: string | null;
   /** Null when it is the same as the morning's. */
   eveningStopId: string | null;
+  /** Where the parent asked to be picked up. */
+  pickup: MapPlace | null;
+  /** Brothers and sisters outside the request who ride another route. */
+  apart: string[];
   status: 'Pending' | 'Approved' | 'Declined' | 'Cancelled';
   reason: string;
   requestedBy: string;
@@ -791,6 +797,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
   'Store keeper': ['/uniform', '/books'],
   Librarian: ['/library'],
   Parent: ['/parent'],
+  Driver: ['/drive'],
 };
 
 export const ROLE_HOME: Record<UserRole, string> = {
@@ -805,6 +812,7 @@ export const ROLE_HOME: Record<UserRole, string> = {
   'Store keeper': '/uniform',
   Librarian: '/library',
   Parent: '/parent',
+  Driver: '/drive',
 };
 
 // ============================================================================
@@ -953,6 +961,8 @@ const OWN_ROUTES: Partial<Record<RecordKey, string>> = {
 };
 
 export interface StudentPatch {
+  /** Takes the brothers and sisters on a bus to the new route too. */
+  moveFamily?: boolean;
   guardianIds?: string[];
   transportRouteId?: string | null;
   /** Also puts the pupil on the stop's route. */
@@ -1024,11 +1034,13 @@ export interface SchoolContextValue {
   startTrip: (busId: string, shift: BusTrip['shift']) => Promise<Outcome>;
   markRide: (tripId: string, studentId: string, status: RideStatus) => void;
   endTrip: (tripId: string, note: string) => Promise<Outcome>;
-  requestTransport: (request: Pick<TransportRequest, 'studentIds' | 'stopId' | 'eveningStopId'>) => Promise<Outcome>;
+  requestTransport: (request: Pick<TransportRequest, 'studentIds' | 'stopId' | 'eveningStopId'> & { home?: MapPlace }) => Promise<Outcome>;
   /** No id adds a stop at the end of the route. */
   saveStop: (routeId: string, stopId: string | null, stop: Omit<RouteStop, 'id'>) => Promise<Outcome>;
   removeStop: (stopId: string) => void;
   cancelTransport: (requestId: string) => void;
+  /** A parent's one pin, for a child who rides without a pick-up point. */
+  pinPickup: (home: MapPlace) => Promise<Outcome>;
   decideTransport: (requestId: string, decision: 'Approved' | 'Declined', reason: string) => Promise<Outcome>;
   updateBusExpiry: (busId: string, field: 'insuranceExpiry' | 'inspectionExpiry', date: string) => void;
   // Students & SMS
@@ -1318,6 +1330,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (request) => send('/api/transport-requests', 'POST', request),
     [send],
   );
+  const pinPickup = useCallback<SchoolContextValue['pinPickup']>(
+    (home) => send('/api/pickup-point', 'POST', { home }),
+    [send],
+  );
   const saveStop = useCallback<SchoolContextValue['saveStop']>(
     (routeId, stopId, stop) =>
       stopId ? send(`/api/stops/${stopId}`, 'PUT', stop) : send(`/api/routes/${routeId}/stops`, 'POST', stop),
@@ -1595,6 +1611,7 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         admitStudent,
         setHome,
         requestTransport,
+        pinPickup,
         saveStop,
         removeStop,
         cancelTransport,

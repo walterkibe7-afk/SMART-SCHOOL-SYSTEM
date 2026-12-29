@@ -56,7 +56,9 @@ export const PlacePicker: React.FC<{
   placeholder?: string;
   value: PlaceDraft;
   onChange: (place: PlaceDraft) => void;
-}> = ({ label, textLabel = 'Landmark or directions', placeholder = 'e.g. Green gate opposite the clinic', value, onChange }) => {
+  /** Where the map opens while there is no pin. */
+  near?: Pick<MapPlace, 'lat' | 'lng'> | null;
+}> = ({ label, textLabel = 'Landmark or directions', placeholder = 'e.g. Green gate opposite the clinic', value, onChange, near }) => {
   const holder = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const change = useRef((_lat: number, _lng: number) => {});
@@ -73,6 +75,10 @@ export const PlacePicker: React.FC<{
       made.remove();
     };
   }, []);
+
+  useEffect(() => {
+    if (near && value.lat === null) map.current?.setView([near.lat, near.lng], 15);
+  }, [near?.lat, near?.lng]);
 
   useEffect(() => {
     if (!map.current || value.lat === null || value.lng === null) return;

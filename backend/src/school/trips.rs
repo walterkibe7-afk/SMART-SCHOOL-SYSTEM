@@ -1,6 +1,6 @@
 //! Bus trips. Each pupil on the route is marked as they board and leave, which their parent follows.
 
-use super::{allow, one_of, optional, record, refused, required, today};
+use super::{allow, one_of, optional, own_buses, record, refused, required, today};
 use crate::{
     auth::User,
     error::{reject, Result},
@@ -13,7 +13,15 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-const CREW: [&str; 2] = ["Admin", "Transport officer"];
+const CREW: [&str; 3] = ["Admin", "Transport officer", "Driver"];
+
+/// A driver runs their own bus and no other.
+async fn own_bus(state: &AppState, user: &User, bus: &str) -> Result<()> {
+    if user.role == "Driver" && !own_buses(&state.db, user).await?.iter().any(|own| own == bus) {
+        return reject(StatusCode::FORBIDDEN, "This is not your bus.");
+    }
+    Ok(())
+}
 
 /// Starts today's morning or evening trip with every pupil on the bus's route.
 pub async fn start(
@@ -23,6 +31,8 @@ pub async fn start(
 ) -> Result<(StatusCode, Json<Value>)> {
     allow(&user, &CREW)?;
     let shift = one_of(&body, "shift", &["Morning", "Evening"])?;
+    let bus_id = required(&body, "busId", 40)?;
+    own_bus(&state, &user, &bus_id).await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM bus_positions WHERE at < now() - interval '30 days'").execute(&mut *tx).await?;
     let trip: Option<(String, String, String, String)> = sqlx::query_as(
@@ -31,7 +41,7 @@ pub async fn start(
          FROM records b JOIN records r ON r.kind = 'routes' AND r.id::text = b.data->>'routeId'
          WHERE b.kind = 'buses' AND b.id::text = $1 RETURNING id::text, route_id, reg_number, route_name",
     )
-    .bind(required(&body, "busId", 40)?)
+    .bind(&bus_id)
     .bind(today(&state).to_string())
     .bind(&shift)
     .fetch_optional(&mut *tx)
@@ -57,6 +67,18 @@ pub async fn start(
     Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
 }
 
+/// Refuses a driver anyone else's trip. A trip that does not exist is answered by `running`.
+pub(super) async fn own_trip(state: &AppState, user: &User, id: &str) -> Result<()> {
+    let bus: Option<String> = sqlx::query_scalar("SELECT bus_id FROM bus_trips WHERE id::text = $1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    match bus {
+        Some(bus) => own_bus(state, user, &bus).await,
+        None => Ok(()),
+    }
+}
+
 /// The trip's shift, locked, if it is still running.
 async fn running(tx: &mut sqlx::PgConnection, id: &str) -> Result<String> {
     let trip: Option<(String, bool)> =
@@ -79,6 +101,7 @@ pub async fn mark(
 ) -> Result<StatusCode> {
     allow(&user, &CREW)?;
     let status = one_of(&body, "status", &["Waiting", "On bus", "Dropped off", "Not riding"])?;
+    own_trip(&state, &user, &id).await?;
     let mut tx = state.db.begin().await?;
     running(&mut tx, &id).await?;
     // Nobody can be dropped off who never got on.
@@ -111,6 +134,7 @@ pub async fn end(
 ) -> Result<StatusCode> {
     allow(&user, &CREW)?;
     let note = optional(&body, "note", 500)?;
+    own_trip(&state, &user, &id).await?;
     let mut tx = state.db.begin().await?;
     let shift = running(&mut tx, &id).await?;
     if shift == "Evening" {

@@ -40,6 +40,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // The temporary HTTPS address from "app.ps1 -Tunnel", for trying the app on a phone.
+      allowedHosts: ['.trycloudflare.com'],
       // Forward API calls to the Rust API. From a container it is reached by name (API_URL).
       // The Host header is kept: the API compares it with Origin to refuse other sites.
       proxy: {'/api': {target: process.env.API_URL || 'http://127.0.0.1:3001', changeOrigin: false}},

@@ -1,6 +1,6 @@
 //! One request returns everything the signed-in person may see, and nothing else.
 
-use super::{allow, classes_of, own_records, records, time_of_day, today};
+use super::{own_buses, allow, classes_of, own_records, records, time_of_day, today};
 use crate::{auth::User, error::Result, users::ROLES, AppState};
 use axum::{extract::State, Extension, Json};
 use serde_json::{json, Value};
@@ -179,7 +179,16 @@ FROM bus_trips t WHERE t.date > ($1::text[])[1]::date - 30"#;
 const TRANSPORT_REQUESTS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', q.id, 'studentIds', (SELECT coalesce(json_agg(p.student_id), '[]') FROM transport_request_pupils p WHERE p.request_id = q.id),
-    'routeId', q.route_id, 'stopId', q.stop_id, 'eveningStopId', q.evening_stop_id,
+    'routeId', q.route_id, 'stopId', q.stop_id,
+    'apart', (SELECT coalesce(json_agg(DISTINCT s.name || ' rides ' || (r.data->>'name')), '[]')
+        FROM transport_request_pupils p JOIN student_guardians a ON a.student_id = p.student_id
+        JOIN student_guardians b ON b.guardian_id = a.guardian_id JOIN students s ON s.id = b.student_id
+        JOIN records r ON r.id::text = s.transport_route_id::text
+        WHERE p.request_id = q.id AND s.status = 'Active' AND s.transport_route_id::text <> q.route_id::text
+            AND NOT EXISTS (SELECT 1 FROM transport_request_pupils x WHERE x.request_id = q.id AND x.student_id = s.id)), 'eveningStopId', q.evening_stop_id,
+    'pickup', (SELECT json_build_object('lat', s.home_lat, 'lng', s.home_lng, 'landmark', s.home_landmark)
+        FROM transport_request_pupils p JOIN students s ON s.id = p.student_id
+        WHERE p.request_id = q.id AND s.home_lat IS NOT NULL LIMIT 1),
     'status', q.status, 'reason', q.reason, 'requestedBy', q.requested_by, 'requestedAt', q.requested_at
 ) ORDER BY q.requested_at DESC), '[]')::text FROM transport_requests q"#;
 
@@ -243,10 +252,13 @@ fn trim_student(student: &mut Value, role: &str) {
         student["healthNote"] = json!("");
         student["disciplineNote"] = json!("");
     }
-    // Where a child lives is for the office and their parent. The bus crew only needs the stop.
+    // A child's home is their pick-up point: for the office, their parent, and the bus crew while they ride.
+    let crew = matches!(role, "Transport officer" | "Driver");
     if !matches!(role, "Admin" | "Registrar" | "Parent") {
-        student["home"] = Value::Null;
-        if role != "Transport officer" {
+        if !crew || student["transportRouteId"].is_null() {
+            student["home"] = Value::Null;
+        }
+        if !crew {
             student["stopId"] = Value::Null;
             student["eveningStopId"] = Value::Null;
         }
@@ -408,7 +420,7 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         attendance = rows(db, TERM_ATTENDANCE, None).await?;
     }
     let mut trips = match role {
-        "Admin" | "Transport officer" | "Parent" => rows(db, TRIPS, Some(&day)).await?,
+        "Admin" | "Transport officer" | "Driver" | "Parent" => rows(db, TRIPS, Some(&day)).await?,
         _ => Vec::new(),
     };
     let mut requests = match role {
@@ -519,6 +531,22 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
                     text(b, "routeId") != "" && has(&own_routes, text(b, "routeId"))
                 });
             }
+        }
+        // Their own bus, its route, and the pupils who ride it.
+        "Driver" => {
+            let own = own_buses(db, &user).await?;
+            if let Some(buses) = lists.get_mut("buses").and_then(Value::as_array_mut) {
+                buses.retain(|b| has(&own, text(b, "id")));
+            }
+            let own_routes: Vec<String> = lists["buses"].as_array().into_iter().flatten()
+                .map(|b| text(b, "routeId").to_owned()).filter(|r| !r.is_empty()).collect();
+            if let Some(routes) = lists.get_mut("routes").and_then(Value::as_array_mut) {
+                routes.retain(|r| has(&own_routes, text(r, "id")));
+            }
+            trips.retain(|t| has(&own, text(t, "busId")));
+            let aboard: Vec<String> = trips.iter().flat_map(|t| t["pupils"].as_array().into_iter().flatten())
+                .map(|p| text(p, "studentId").to_owned()).collect();
+            students.retain(|s| has(&own_routes, text(s, "transportRouteId")) || has(&aboard, text(s, "id")));
         }
         _ => {}
     }

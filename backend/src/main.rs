@@ -89,10 +89,11 @@ async fn account_command(command: &str) -> Result<(), String> {
             let shared = shared_password()?;
             let pool = database().await?;
             for role in users::ROLES {
-                let username = if role == "Parent" {
-                    "+254700000000".to_owned()
-                } else {
-                    format!("{}@dev.test", role.to_lowercase().replace(' ', "."))
+                // Parents and drivers sign in with a phone number.
+                let username = match role {
+                    "Parent" => "+254700000000".to_owned(),
+                    "Driver" => "+254700000001".to_owned(),
+                    _ => format!("{}@dev.test", role.to_lowercase().replace(' ', ".")),
                 };
                 match users::create(&pool, &username, &format!("Test {role}"), role, shared.clone(), false).await {
                     Ok(_) => println!("Created {username}"),
@@ -141,6 +142,47 @@ async fn account_command(command: &str) -> Result<(), String> {
             }
             Ok(())
         }
+        // A login for every made-up bus driver, meaning one with "(dummy)" after their name, under the
+        // phone number on their bus. Prints "phone,password,name". Real drivers are never touched.
+        "dummy-driver-accounts" => {
+            if secure_cookie() {
+                return Err("Not on a live server.".into());
+            }
+            let pool = database().await?;
+            let drivers: Vec<(String, String)> = sqlx::query_as(
+                "SELECT DISTINCT data->>'driverPhone', data->>'driverName' FROM records
+                 WHERE kind = 'buses' AND data->>'driverName' LIKE '%(dummy)' ORDER BY 2",
+            )
+            .fetch_all(&pool)
+            .await
+            .map_err(|e| e.to_string())?;
+            for (phone, name) in drivers {
+                let phone = auth::normalise_username(&phone);
+                let new = password::temporary().map_err(explain)?;
+                match users::create(&pool, &phone, &name, "Driver", new.clone(), false).await {
+                    Ok(_) => {}
+                    // The account is already there: give it the new password.
+                    Err(Error::Rejected(..)) => {
+                        let hash = password::hash(new.clone()).await.map_err(explain)?;
+                        let done = sqlx::query(
+                            "UPDATE users SET password_hash = $2, must_change_password = false
+                             WHERE username = $1 AND role = 'Driver'",
+                        )
+                        .bind(&phone)
+                        .bind(hash)
+                        .execute(&pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                        if done.rows_affected() == 0 {
+                            continue;
+                        }
+                    }
+                    Err(error) => return Err(explain(error)),
+                }
+                println!("{phone},{new},{name}");
+            }
+            Ok(())
+        }
         // Families, fees, marks, attendance, trips and stock for a made-up school. Prints the parent logins.
         "dummy-data" => {
             let state = test_state().await?;
@@ -151,7 +193,7 @@ async fn account_command(command: &str) -> Result<(), String> {
         }
         // Moves the buses that are on the road, to try out the live map.
         "simulate-bus" => school_api::school::tracking::simulate(test_state().await?).await,
-        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts, dummy-data, simulate-bus".into()),
+        _ => Err("Commands: create-admin, dev-accounts, dummy-teacher-accounts, dummy-driver-accounts, dummy-data, simulate-bus".into()),
     }
 }
 

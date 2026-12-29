@@ -22,6 +22,7 @@ import { ExamsDomain } from './domains/exams/ExamsDomain';
 import { CalendarPage } from './domains/calendar/CalendarPage';
 import { ParentPortal } from './domains/parent/ParentPortal';
 import { TeacherPortal } from './domains/teachers/TeacherPortal';
+import { DriverPortal } from './domains/transport/DriverPortal';
 
 function HomeRedirect() {
   const { role } = useSchool();
@@ -171,6 +172,14 @@ export default function App() {
                 element={
                   <RoleGuard path="/parent">
                     <ParentPortal />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/drive"
+                element={
+                  <RoleGuard path="/drive">
+                    <DriverPortal />
                   </RoleGuard>
                 }
               />
