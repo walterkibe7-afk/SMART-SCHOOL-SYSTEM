@@ -49,8 +49,7 @@ export function useAuth() {
 }
 
 const Card: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  // On a phone the card starts at the top: a centred one ends up behind the keyboard.
-  <div className="min-h-dvh bg-[#F6F7F9] flex items-start sm:items-center justify-center p-4">
+  <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-4">
     <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-6 space-y-5">
       <div>
         <p className="text-[13px] font-medium text-slate-500">Mlimani Ridge School</p>

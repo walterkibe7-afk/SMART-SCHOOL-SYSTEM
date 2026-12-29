@@ -157,7 +157,7 @@ export const SearchInput: React.FC<{
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full min-h-[44px] pl-10 pr-9 py-2 bg-white border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1B3A61] focus:outline-none"
+      className="w-full min-h-[44px] pl-10 pr-9 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1B3A61] focus:outline-none"
     />
     {value && (
       <button
@@ -230,4 +230,4 @@ export const Field: React.FC<{
 );
 
 export const inputClass =
-  'w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1B3A61] focus:outline-none';
+  'w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1B3A61] focus:outline-none';
