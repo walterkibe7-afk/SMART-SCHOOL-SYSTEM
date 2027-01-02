@@ -72,11 +72,14 @@ export const TripsTab: React.FC = () => {
                     {p.studentName}
                     <span className="font-normal text-slate-600"> · {stopOf(state.students.find((s) => s.id === p.studentId), state.routes, t.shift)?.name ?? 'no stop'}</span>
                   </p>
-                  <StatusLabel severity={p.status === 'Dropped off' ? 'green' : p.status === 'Not riding' ? 'red' : 'amber'}>
-                    {rideLabel(p.status, t.shift)}
-                    {p.status === 'On bus' && p.boardedAt && ` since ${formatTimeEAT(p.boardedAt)}`}
-                    {p.status === 'Dropped off' && p.droppedAt && ` at ${formatTimeEAT(p.droppedAt)}`}
-                  </StatusLabel>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusLabel severity={p.status === 'Dropped off' ? 'green' : p.status === 'Not riding' ? 'red' : 'amber'}>
+                      {rideLabel(p.status, t.shift)}
+                      {p.status === 'On bus' && p.boardedAt && ` since ${formatTimeEAT(p.boardedAt)}`}
+                      {p.status === 'Dropped off' && p.droppedAt && ` at ${formatTimeEAT(p.droppedAt)}`}
+                    </StatusLabel>
+                    {p.pendingSync && <StatusLabel severity="amber">Pending sync</StatusLabel>}
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {p.status === 'Waiting' && (

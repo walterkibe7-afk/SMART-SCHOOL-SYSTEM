@@ -40,6 +40,9 @@ export const ReportCard: React.FC<{ student: Student; system?: GradingSystem; re
   const remark = state.reportRemarks.find((r) => r.studentId === student.id && String(r.year) === shownYear && r.term === shownTerm);
   const lessons = state.termAttendance.find((a) => a.studentId === student.id && String(a.year) === shownYear && a.term === shownTerm);
   const classTeacher = state.streams.find((s) => s.grade === student.grade && s.stream === student.stream)?.classTeacherName;
+  const leadership = state.leadershipRoles.filter((l) => l.studentId === student.id);
+  const clubs = state.clubMemberships.filter((m) => m.studentId === student.id && !m.dateLeft);
+  const awards = state.competitions.filter((c) => c.studentId === student.id);
 
   return (
     <div className="space-y-3">
@@ -105,6 +108,29 @@ export const ReportCard: React.FC<{ student: Student; system?: GradingSystem; re
           <p className="text-[13px] text-slate-700">
             Lessons this term: present {lessons.present}, late {lessons.late}, absent {lessons.absent}.
           </p>
+        )}
+        {(leadership.length > 0 || clubs.length > 0 || awards.length > 0) && (
+          <div className="pt-3 border-t border-slate-200 space-y-1.5 text-[13px] text-slate-700">
+            <p className="font-semibold text-[#0C1C33]">Co-curricular &amp; Leadership (CBC)</p>
+            {leadership.length > 0 && (
+              <p>
+                <span className="font-medium">Leadership:</span>{' '}
+                {leadership.map((l) => `${l.roleTitle} (${l.scope})`).join(', ')}
+              </p>
+            )}
+            {clubs.length > 0 && (
+              <p>
+                <span className="font-medium">Clubs &amp; Societies:</span>{' '}
+                {clubs.map((c) => `${c.clubName} (${c.role})`).join(', ')}
+              </p>
+            )}
+            {awards.length > 0 && (
+              <p>
+                <span className="font-medium">Competitions &amp; Awards:</span>{' '}
+                {awards.map((a) => `${a.eventName} · ${a.level} (${a.award})`).join(', ')}
+              </p>
+            )}
+          </div>
         )}
         <p className="text-[13px] text-slate-700 pt-3 border-t border-slate-200">
           <span className="font-semibold">Class teacher{classTeacher ? ` (${classTeacher})` : ''}: </span>

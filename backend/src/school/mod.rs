@@ -3,8 +3,10 @@
 
 pub mod dummy;
 mod calendar;
+mod cbc;
 mod curriculum;
 mod departments;
+mod enrichment;
 mod exams;
 mod fees;
 mod parents;
@@ -13,6 +15,8 @@ mod read;
 mod records;
 mod registers;
 mod results;
+mod seating;
+mod special_needs;
 pub mod tracking;
 mod transport;
 mod trips;
@@ -36,8 +40,25 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/school", get(read::school))
         .route("/api/students", post(write::admit))
+        .route("/api/students/bulk-import", post(write::bulk_import_students))
+        .route("/api/students/promote", post(write::promote))
         .route("/api/students/{id}", patch(write::update_student))
+        .route("/api/students/{id}/special-needs", put(special_needs::upsert).delete(special_needs::remove))
+        .route("/api/students/{id}/health", put(enrichment::upsert_health))
+        .route("/api/students/{id}/discipline", post(enrichment::add_discipline))
+        .route("/api/discipline/{id}", patch(enrichment::update_discipline))
+        .route("/api/students/{id}/leadership", post(enrichment::add_leadership))
+        .route("/api/leadership/{id}", patch(enrichment::end_leadership))
+        .route("/api/clubs", post(enrichment::add_club))
+        .route("/api/clubs/{id}/members", post(enrichment::add_club_member))
+        .route("/api/clubs/{club_id}/members/{student_id}", delete(enrichment::remove_club_member))
+        .route("/api/students/{id}/competitions", post(enrichment::add_competition))
+        .route("/api/dormitories", post(enrichment::add_dormitory))
+        .route("/api/students/{id}/boarding", put(enrichment::assign_boarding).delete(enrichment::remove_boarding))
         .route("/api/fees/{grade}", put(fees::set))
+        .route("/api/fees/brought-forward", post(fees::adjust_brought_forward))
+        .route("/api/votehead-priorities", put(fees::set_priorities))
+        .route("/api/penalties", post(fees::add_penalty))
         .route("/api/term", post(fees::start_term))
         .route("/api/payments", post(payments::add))
         .route("/api/payments/{id}", patch(payments::assign))
@@ -48,6 +69,21 @@ pub fn routes() -> Router<AppState> {
         .route("/api/exams/{id}/absences/{student}", put(exams::absence))
         .route("/api/exams/{id}/submit", post(exams::submit))
         .route("/api/exams/{id}/reopen", post(exams::reopen))
+        .route("/api/exam-rooms", post(seating::add_room))
+        .route("/api/exam-rooms/{id}", delete(seating::remove_room))
+        .route("/api/exam-seating/generate", post(seating::generate))
+        .route("/api/exam-seating/{exam_name}", delete(seating::clear))
+        .route("/api/cbc/strands", post(cbc::add_strand))
+        .route("/api/cbc/sub-strands", post(cbc::add_sub_strand))
+        .route("/api/cbc/competencies", post(cbc::add_competency))
+        .route("/api/cbc/assessments", put(cbc::upsert_assessment))
+        .route("/api/portfolios", post(cbc::add_portfolio))
+        .route("/api/portfolios/{id}", delete(cbc::delete_portfolio))
+        .route("/api/schemes", post(cbc::add_scheme))
+        .route("/api/schemes/import", post(cbc::import_schemes))
+        .route("/api/schemes/{id}", patch(cbc::update_scheme_status).delete(cbc::delete_scheme))
+        .route("/api/lesson-plans", post(cbc::add_lesson_plan))
+        .route("/api/lesson-plans/{id}", delete(cbc::delete_lesson_plan))
         .route("/api/results/publish", post(results::publish))
         .route("/api/results/withdraw", post(results::withdraw))
         .route("/api/results/remarks/{student}", put(results::remark))
@@ -77,6 +113,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/teachers", post(write::add_teacher))
         .route("/api/teachers/{id}/attendance", put(write::set_attendance))
         .route("/api/timetable", post(write::add_lesson))
+        .route("/api/timetable/optimize", post(write::optimize_timetable))
         .route("/api/leave", post(write::request_leave))
         .route("/api/leave/{id}", patch(write::decide_leave))
         .route("/api/registers", post(registers::submit))
@@ -173,6 +210,20 @@ fn one_of(body: &Value, name: &str, choices: &[&str]) -> Result<String> {
 fn date(value: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .map_err(|_| Error::Rejected(StatusCode::BAD_REQUEST, "Enter a valid date."))
+}
+
+/// Optional RFC 3339 timestamp sent by offline-capable clients to detect stale updates.
+fn expected_timestamp(body: &Value) -> Result<Option<String>> {
+    let Some(raw) = body.get("expectedUpdatedAt").and_then(|v| v.as_str()) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    chrono::DateTime::parse_from_rfc3339(trimmed)
+        .map_err(|_| Error::Rejected(StatusCode::BAD_REQUEST, "Invalid expectedUpdatedAt timestamp."))?;
+    Ok(Some(trimmed.to_owned()))
 }
 
 pub(crate) fn strings(value: &Value) -> Vec<String> {

@@ -1337,3 +1337,641 @@ async fn lists_are_kept_by_their_own_staff_and_stock_never_goes_below_zero() {
     let menu = s.get(&kitchen).await["weeklyMenu"].clone();
     assert_eq!((menu.as_array().unwrap().len(), &menu[0]["breakTea"]), (1, &json!("Porridge")));
 }
+
+#[tokio::test]
+async fn register_update_rejects_stale_server_timestamp_and_allows_force() {
+    let s = school(MONDAY).await;
+    let pupil = s.pupil().await;
+    let (status, made) = s.register(&s.teacher, &[&pupil]).await;
+    assert_eq!(status, 201);
+    let reg_id = made["id"].as_str().unwrap();
+    let uri = format!("/api/registers/{reg_id}");
+
+    let initial_ts = find(&s.get(&s.teacher).await["registerSubmissions"], "id", reg_id).unwrap()["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Admin updates the register first, advancing updatedAt on the server.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let admin_edit = json!({ "marks": { &pupil: "Late" }, "note": "Admin note", "expectedUpdatedAt": initial_ts });
+    assert_eq!(send(&s.app, "PUT", &uri, &s.admin, admin_edit).await.0, 204);
+
+    // Offline teacher syncs with stale expectedUpdatedAt -> 409 Conflict.
+    let stale_edit = json!({ "marks": { &pupil: "Absent" }, "note": "Offline note", "expectedUpdatedAt": initial_ts });
+    assert_eq!(send(&s.app, "PUT", &uri, &s.teacher, stale_edit).await.0, 409);
+
+    // Force overwrite (omitting expectedUpdatedAt) succeeds -> 204 No Content.
+    let force_edit = json!({ "marks": { &pupil: "Present" }, "note": "Resolved note" });
+    assert_eq!(send(&s.app, "PUT", &uri, &s.teacher, force_edit).await.0, 204);
+}
+
+#[tokio::test]
+async fn trip_boarding_mark_rejects_stale_server_timestamp_and_allows_force() {
+    let s = school(MONDAY).await;
+    let crew = sign_in(&s.app, &s.db, &format!("tr{}@test.local", unique()), "Transport officer").await;
+    let route = route_with_bus(&s, &crew, 20).await;
+    let stop = stop_named(&s, &crew, &route, "Gate").await;
+    let child = s.pupil().await;
+    assert_eq!(
+        send(&s.app, "PATCH", &format!("/api/students/{child}"), &s.admin, json!({ "stopId": stop })).await.0,
+        204
+    );
+
+    let bus = find(&s.get(&crew).await["buses"], "routeId", &route).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, trip, _) = send(&s.app, "POST", "/api/trips", &crew, json!({ "busId": bus, "shift": "Morning" })).await;
+    assert_eq!(status, 201);
+    let trip_id = trip["id"].as_str().unwrap();
+
+    let ts0 = find(&s.get(&crew).await["trips"], "id", trip_id).unwrap()["pupils"][0]["updatedAt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mark_uri = format!("/api/trips/{trip_id}/pupils/{child}");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        send(&s.app, "PUT", &mark_uri, &crew, json!({ "status": "On bus", "expectedUpdatedAt": ts0 })).await.0,
+        204
+    );
+
+    // Stale offline mark with ts0 -> 409 Conflict.
+    assert_eq!(
+        send(&s.app, "PUT", &mark_uri, &crew, json!({ "status": "Not riding", "expectedUpdatedAt": ts0 })).await.0,
+        409
+    );
+
+    // Force overwrite without expectedUpdatedAt succeeds -> 204 No Content.
+    assert_eq!(
+        send(&s.app, "PUT", &mark_uri, &crew, json!({ "status": "Dropped off" })).await.0,
+        204
+    );
+}
+
+#[tokio::test]
+async fn votehead_allocation_penalties_and_bf_credit_flow() {
+    let s = school(MONDAY).await;
+    let child = s.pupil().await;
+    let adm = admission(&s, &child).await;
+    let bursar = sign_in(&s.app, &s.db, &format!("bu{}@test.local", unique()), "Bursar").await;
+    let kitchen = sign_in(&s.app, &s.db, &format!("ki{}@test.local", unique()), "Kitchen manager").await;
+    let teacher = sign_in(&s.app, &s.db, &format!("te{}@test.local", unique()), "Teacher").await;
+
+    // Set Grade 1 voteheads including Exam & Development, applied immediately.
+    assert_eq!(
+        send(
+            &s.app,
+            "PUT",
+            "/api/fees/1",
+            &s.admin,
+            json!({
+                "tuitionKES": 25000, "mealsKES": 6500, "activityKES": 2500,
+                "booksLevyKES": 2000, "examKES": 1000, "developmentKES": 1500,
+                "applyNow": true
+            })
+        )
+        .await
+        .0,
+        204
+    );
+
+    // Apply reasoned penalty (requires Bursar/Admin and non-empty reason).
+    assert_eq!(
+        send(&s.app, "POST", "/api/penalties", &teacher, json!({ "studentId": child, "category": "Late Fee", "amountKES": 500, "reason": "Late" })).await.0,
+        403
+    );
+    assert_eq!(
+        send(&s.app, "POST", "/api/penalties", &bursar, json!({ "studentId": child, "category": "Lost Library Book", "amountKES": 500, "reason": "" })).await.0,
+        400
+    );
+    assert_eq!(
+        send(&s.app, "POST", "/api/penalties", &bursar, json!({ "studentId": child, "category": "Lost Library Book", "amountKES": 500, "reason": "Lost Oxford Atlas" })).await.0,
+        201
+    );
+
+    // Set explicit Brought-Forward balance (KES 1,000).
+    assert_eq!(
+        send(&s.app, "POST", "/api/fees/brought-forward", &bursar, json!({ "studentId": child, "mode": "set", "amountKES": 1000, "reason": "Opening B/F" })).await.0,
+        204
+    );
+
+    // Record KES 8,000 payment: priority order is Brought Forward (1000) -> Penalty (500) -> Lunch/Kitchen (6500).
+    let (status, pay_res, _) = send(
+        &s.app,
+        "POST",
+        "/api/payments",
+        &bursar,
+        json!({ "receiptCode": format!("VH{}", unique()), "accountNumber": adm, "amountKES": 8000, "method": "M-Pesa Paybill" }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let pay_id = pay_res["id"].as_str().unwrap().to_owned();
+
+    let bursar_view = s.get(&bursar).await;
+    let payment = find(&bursar_view["payments"], "id", &pay_id).unwrap();
+    let allocs = payment["allocations"].as_array().unwrap();
+    let alloc_for = |vh: &str| {
+        allocs.iter().find(|a| a["votehead"] == vh).and_then(|a| a["amountKES"].as_f64()).unwrap_or(0.0)
+    };
+    assert_eq!(alloc_for("Brought Forward"), 1000.0);
+    assert_eq!(alloc_for("Penalty"), 500.0);
+    assert_eq!(alloc_for("Lunch/Kitchen"), 6500.0);
+    assert_eq!(alloc_for("Tuition"), 0.0);
+
+    // Kitchen manager sees Lunch/Kitchen votehead collection without seeing individual student balances.
+    let kitchen_view = s.get(&kitchen).await;
+    let lunch = find(&kitchen_view["voteheadCollections"], "votehead", "Lunch/Kitchen").unwrap();
+    assert_eq!(lunch["collectedKES"].as_f64(), Some(6500.0));
+    assert_eq!(kitchen_view["students"][0]["feeBalanceKES"], 0);
+
+    // Audit trail records the penalty and B/F adjustment.
+    let admin_view = s.get(&s.admin).await;
+    assert!(admin_view["auditLogs"].as_array().unwrap().iter().any(|l| l["action"] == "Fee Penalty Applied"));
+    assert!(admin_view["auditLogs"].as_array().unwrap().iter().any(|l| l["action"] == "Brought Forward Updated"));
+}
+
+#[tokio::test]
+async fn bulk_class_promotion_and_graduation_preserve_historical_ledgers() {
+    let s = school(MONDAY).await;
+    let (_, g1_res, _) = send(
+        &s.app,
+        "POST",
+        "/api/students",
+        &s.admin,
+        json!({ "name": "Grade One Pupil", "gender": "M", "grade": 1, "passedInterview": true }),
+    )
+    .await;
+    let g1 = g1_res["id"].as_str().unwrap().to_owned();
+    let (_, g6_res, _) = send(
+        &s.app,
+        "POST",
+        "/api/students",
+        &s.admin,
+        json!({ "name": "Grade Six Pupil", "gender": "F", "grade": 6, "passedInterview": true }),
+    )
+    .await;
+    let g6 = g6_res["id"].as_str().unwrap().to_owned();
+
+    // Start next term so historical ledger snapshot is recorded for the closing term.
+    assert_eq!(send(&s.app, "POST", "/api/term", &s.admin, json!({ "year": 2027, "term": "Term 1" })).await.0, 204);
+
+    // Promote Grade 1 -> Grade 2 keeping stream.
+    let (status, res1, _) = send(
+        &s.app,
+        "POST",
+        "/api/students/promote",
+        &s.admin,
+        json!({ "fromGrade": 1, "toGrade": 2 }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(res1["promoted"], 1);
+    assert_eq!(res1["graduated"], false);
+
+    // Graduate Grade 6 -> Graduated/Alumni.
+    let (status, res6, _) = send(
+        &s.app,
+        "POST",
+        "/api/students/promote",
+        &s.admin,
+        json!({ "fromGrade": 6, "graduate": true }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(res6["promoted"], 1);
+    assert_eq!(res6["graduated"], true);
+
+    let view = s.get(&s.admin).await;
+    assert_eq!(find(&view["students"], "id", &g1).unwrap()["grade"], 2);
+    assert_eq!(find(&view["students"], "id", &g6).unwrap()["status"], "Graduated");
+    // Historical ledger snapshots are preserved for both students.
+    assert!(view["feeLedgerSnapshots"].as_array().unwrap().iter().any(|l| l["studentId"] == g1));
+    assert!(view["feeLedgerSnapshots"].as_array().unwrap().iter().any(|l| l["studentId"] == g6));
+}
+
+#[tokio::test]
+async fn student_enrichment_health_discipline_cocurricular_kemis_boarding() {
+    let s = school(MONDAY).await;
+    let registrar = sign_in(&s.app, &s.db, &format!("reg-{}@test", unique()), "Registrar").await;
+    let student = s.admit(4).await;
+    let (status, guardian, _) = send(
+        &s.app,
+        "POST",
+        "/api/guardians",
+        &s.admin,
+        json!({
+            "name": "Wanjiku Parent",
+            "relationship": "Mother",
+            "phone": "+254711000999",
+            "studentIds": [&student]
+        }),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let _guardian_id = guardian["id"].as_str().unwrap();
+    let parent_cookie = sign_in(&s.app, &s.db, "+254711000999", "Parent").await;
+    let bursar_cookie = sign_in(&s.app, &s.db, &format!("bursar-{}@test", unique()), "Bursar").await;
+
+    // 1. Health & Medical Record
+    let (st, _, _) = send(
+        &s.app,
+        "PUT",
+        &format!("/api/students/{student}/health"),
+        &registrar,
+        json!({
+            "bloodGroup": "O+",
+            "allergies": "Peanuts",
+            "chronicConditions": "Asthma",
+            "medicalNotes": "Carry inhaler during exams",
+            "lastCheckupDate": "2026-12-01",
+            "nhifNumber": "SHIF-889900"
+        }),
+    )
+    .await;
+    assert_eq!(st, 204);
+
+    // Bursar should not see healthRecord; Admin & Parent should.
+    let bursar_view = s.get(&bursar_cookie).await;
+    let b_stu = find(&bursar_view["students"], "id", &student).unwrap();
+    assert_eq!(b_stu["healthRecord"]["bloodGroup"], "");
+    assert_eq!(b_stu["healthRecord"]["nhifNumber"], "");
+
+    let admin_view = s.get(&s.admin).await;
+    let a_stu = find(&admin_view["students"], "id", &student).unwrap();
+    assert_eq!(a_stu["healthRecord"]["bloodGroup"], "O+");
+    assert_eq!(a_stu["healthRecord"]["nhifNumber"], "SHIF-889900");
+    assert!(a_stu["healthNote"].as_str().unwrap().contains("Peanuts"));
+
+    // 2. Discipline Incident Log + parent_visible control
+    let (st, disc, _) = send(
+        &s.app,
+        "POST",
+        &format!("/api/students/{student}/discipline"),
+        &s.admin,
+        json!({
+            "incidentType": "Behavioral",
+            "description": "Disrupted afternoon prep",
+            "actionTaken": "Counselled",
+            "suspensionDays": 0,
+            "incidentDate": "2026-12-28",
+            "parentVisible": false
+        }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let disc_id = disc["id"].as_str().unwrap();
+
+    // Parent does not see it while parentVisible is false
+    let p_view1 = s.get(&parent_cookie).await;
+    assert!(p_view1["disciplineRecords"].as_array().unwrap().is_empty());
+
+    // Toggle parentVisible = true
+    assert_eq!(
+        send(
+            &s.app,
+            "PATCH",
+            &format!("/api/discipline/{disc_id}"),
+            &s.admin,
+            json!({ "parentVisible": true, "resolved": true })
+        )
+        .await
+        .0,
+        204
+    );
+    let p_view2 = s.get(&parent_cookie).await;
+    assert_eq!(p_view2["disciplineRecords"].as_array().unwrap().len(), 1);
+    assert_eq!(p_view2["disciplineRecords"][0]["resolved"], true);
+
+    // 3. Leadership, Clubs & Competitions
+    let (st, lead, _) = send(
+        &s.app,
+        "POST",
+        &format!("/api/students/{student}/leadership"),
+        &s.admin,
+        json!({
+            "roleTitle": "Class Prefect",
+            "scope": "Grade 4 Blue",
+            "dateAssigned": "2026-09-01"
+        }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let lead_id = lead["id"].as_str().unwrap();
+    assert_eq!(
+        send(&s.app, "PATCH", &format!("/api/leadership/{lead_id}"), &s.admin, json!({ "dateEnded": "2026-12-28" }))
+            .await
+            .0,
+        204
+    );
+
+    let (st, club, _) = send(
+        &s.app,
+        "POST",
+        "/api/clubs",
+        &s.admin,
+        json!({ "name": format!("Science Club {}", unique()), "category": "Academic", "meetingDay": "Friday" }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let club_id = club["id"].as_str().unwrap();
+    assert_eq!(
+        send(
+            &s.app,
+            "POST",
+            &format!("/api/clubs/{club_id}/members"),
+            &s.admin,
+            json!({ "studentId": student, "role": "chairperson", "dateJoined": "2026-09-05" })
+        )
+        .await
+        .0,
+        201
+    );
+
+    assert_eq!(
+        send(
+            &s.app,
+            "POST",
+            &format!("/api/students/{student}/competitions"),
+            &s.admin,
+            json!({
+                "eventName": "Kenya Science Congress",
+                "category": "STEM",
+                "level": "county",
+                "award": "1st Place",
+                "eventDate": "2026-11-15"
+            })
+        )
+        .await
+        .0,
+        201
+    );
+
+    // 4. Expanded Government / KEMIS Records
+    assert_eq!(
+        send(
+            &s.app,
+            "PATCH",
+            &format!("/api/students/{student}"),
+            &registrar,
+            json!({
+                "kemis": {
+                    "upi": "KE-2026-998877",
+                    "status": "Registered",
+                    "dateRegistered": "2026-12-20",
+                    "note": "Verified against birth cert",
+                    "birthCertificateNumber": "BC-445566",
+                    "verificationStatus": "verified",
+                    "markSynced": true
+                }
+            })
+        )
+        .await
+        .0,
+        204
+    );
+
+    // 5. Boarding / Dormitories
+    let (st, dorm, _) = send(
+        &s.app,
+        "POST",
+        "/api/dormitories",
+        &s.admin,
+        json!({ "name": format!("Kilimanjaro House {}", unique()), "gender": "Mixed", "capacity": 20, "houseMaster": "Mr. Kamau" }),
+    )
+    .await;
+    assert_eq!(st, 201);
+    let dorm_id = dorm["id"].as_str().unwrap();
+
+    assert_eq!(
+        send(
+            &s.app,
+            "PUT",
+            &format!("/api/students/{student}/boarding"),
+            &registrar,
+            json!({ "dormitoryId": dorm_id, "bedNumber": "A-04", "status": "Active" })
+        )
+        .await
+        .0,
+        204
+    );
+
+    let final_view = s.get(&s.admin).await;
+    let f_stu = find(&final_view["students"], "id", &student).unwrap();
+    assert_eq!(f_stu["kemis"]["birthCertificateNumber"], "BC-445566");
+    assert_eq!(f_stu["kemis"]["verificationStatus"], "verified");
+    assert!(!f_stu["kemis"]["lastSyncedAt"].as_str().unwrap().is_empty());
+    assert_eq!(f_stu["boarding"]["bedNumber"], "A-04");
+    assert_eq!(f_stu["boardingStatus"], "Boarding");
+    assert!(final_view["clubMemberships"].as_array().unwrap().iter().any(|m| m["studentId"] == student && m["role"] == "chairperson"));
+    assert!(final_view["competitions"].as_array().unwrap().iter().any(|c| c["studentId"] == student && c["level"] == "county"));
+
+    // Remove boarding assignment
+    assert_eq!(
+        send(&s.app, "DELETE", &format!("/api/students/{student}/boarding"), &registrar, json!({}))
+            .await
+            .0,
+        204
+    );
+}
+
+#[tokio::test]
+async fn cbc_hierarchy_portfolios_schemes_iep_seating_and_bulk_import() {
+    let s = school(MONDAY).await;
+    let n = unique();
+    let exams_officer = sign_in(&s.app, &s.db, &format!("eo{n}@test.local"), "Exams officer").await;
+    let registrar = sign_in(&s.app, &s.db, &format!("reg{n}@test.local"), "Registrar").await;
+
+    // 1. Bulk Student Import (2 students in different streams of Grade 4)
+    let (st, imported, _) = send(
+        &s.app,
+        "POST",
+        "/api/students/bulk-import",
+        &registrar,
+        json!({
+            "rows": [
+                {
+                    "name": format!("Amani Blue {n}"),
+                    "gender": "F",
+                    "grade": 4,
+                    "stream": "Blue",
+                    "upi": format!("UPI-B-{n}"),
+                    "guardianName": "Grace Blue",
+                    "guardianPhone": format!("0711{:06}", n % 1_000_000),
+                    "guardianRelationship": "Mother"
+                },
+                {
+                    "name": format!("Brian Yellow {n}"),
+                    "gender": "M",
+                    "grade": 4,
+                    "stream": "Yellow",
+                    "upi": format!("UPI-Y-{n}")
+                }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(st, 201, "{imported}");
+    assert_eq!(imported["imported"], 2);
+    let blue_id = imported["students"][0]["id"].as_str().unwrap().to_owned();
+
+    // 2. CBC Competency Hierarchy & Assessment (BE, AE, ME, EE)
+    let (st, strand, _) = send(
+        &s.app,
+        "POST",
+        "/api/cbc/strands",
+        &s.admin,
+        json!({ "grade": 4, "learningArea": "Mathematics", "code": format!("M4.{n}"), "name": format!("Fractions {n}") }),
+    )
+    .await;
+    assert_eq!(st, 201, "{strand}");
+    let strand_id = strand["id"].as_str().unwrap();
+
+    let (st, sub_strand, _) = send(
+        &s.app,
+        "POST",
+        "/api/cbc/sub-strands",
+        &s.admin,
+        json!({ "strandId": strand_id, "code": "M4.1", "name": format!("Unit Fractions {n}") }),
+    )
+    .await;
+    assert_eq!(st, 201, "{sub_strand}");
+    let sub_strand_id = sub_strand["id"].as_str().unwrap();
+
+    let (st, comp, _) = send(
+        &s.app,
+        "POST",
+        "/api/cbc/competencies",
+        &s.admin,
+        json!({ "subStrandId": sub_strand_id, "code": "M4.1.1", "description": format!("Compare unit fractions {n}") }),
+    )
+    .await;
+    assert_eq!(st, 201, "{comp}");
+    let comp_id = comp["id"].as_str().unwrap();
+
+    assert_eq!(
+        send(
+            &s.app,
+            "PUT",
+            "/api/cbc/assessments",
+            &exams_officer,
+            json!({ "studentId": blue_id, "competencyId": comp_id, "level": "EE", "evidenceNote": "Solved all fraction tasks" })
+        )
+        .await
+        .0,
+        204
+    );
+
+    // 3. Learner Portfolio
+    let (st, port, _) = send(
+        &s.app,
+        "POST",
+        "/api/portfolios",
+        &s.admin,
+        json!({
+            "studentId": blue_id,
+            "learningArea": "Mathematics",
+            "strandId": strand_id,
+            "title": "Fraction Strip Model",
+            "observation": "Demonstrated clear understanding of halves and quarters",
+            "evidenceType": "Project"
+        }),
+    )
+    .await;
+    assert_eq!(st, 201, "{port}");
+
+    // 4. Schemes of Work & Lesson Plans
+    let (st, scheme, _) = send(
+        &s.app,
+        "POST",
+        "/api/schemes",
+        &s.admin,
+        json!({
+            "grade": 4,
+            "learningArea": "Mathematics",
+            "week": 3,
+            "strand": "Numbers",
+            "subStrand": "Fractions",
+            "lessonTopic": "Adding like fractions",
+            "learningOutcomes": "Add fractions with same denominator"
+        }),
+    )
+    .await;
+    assert_eq!(st, 201, "{scheme}");
+    let scheme_id = scheme["id"].as_str().unwrap();
+
+    assert_eq!(
+        send(
+            &s.app,
+            "POST",
+            "/api/lesson-plans",
+            &s.admin,
+            json!({
+                "schemeId": scheme_id,
+                "grade": 4,
+                "stream": "Blue",
+                "learningArea": "Mathematics",
+                "lessonDate": "2026-03-02",
+                "lessonTime": "08:00",
+                "objectives": "Pupils add like fractions accurately"
+            })
+        )
+        .await
+        .0,
+        201
+    );
+
+    // 5. Special Needs & IEP Compliance (visible to Exams officer)
+    assert_eq!(
+        send(
+            &s.app,
+            "PUT",
+            &format!("/api/students/{blue_id}/special-needs"),
+            &exams_officer,
+            json!({
+                "category": "Visual Impairment",
+                "accommodations": ["Large print", "Extra exam time"],
+                "extraTimeMinutes": 20,
+                "iepGoals": "Read 18pt assessment sheets independently",
+                "supportStrategies": "Front-row seating",
+                "status": "Active"
+            })
+        )
+        .await
+        .0,
+        204
+    );
+
+    // 6. Exam Seating Planner (stream-separated: Blue and Yellow must never share a room)
+    let exam_name = format!("Midterm {n}");
+    let (st, seating, _) = send(
+        &s.app,
+        "POST",
+        "/api/exam-seating/generate",
+        &exams_officer,
+        json!({ "examName": exam_name, "grades": [4] }),
+    )
+    .await;
+    assert_eq!(st, 201, "{seating}");
+
+    let snap = s.get(&exams_officer).await;
+    let plans = snap["examSeatingPlans"].as_array().unwrap();
+    let exam_plans: Vec<&Value> = plans.iter().filter(|p| p["examName"] == exam_name).collect();
+    assert!(exam_plans.len() >= 2);
+    // Verify no room has more than 1 stream
+    let mut streams_by_room: std::collections::HashMap<&str, std::collections::HashSet<&str>> = std::collections::HashMap::new();
+    for p in &exam_plans {
+        let r = p["roomName"].as_str().unwrap();
+        let st_name = p["stream"].as_str().unwrap();
+        streams_by_room.entry(r).or_default().insert(st_name);
+    }
+    assert!(streams_by_room.values().all(|set| set.len() == 1), "Streams must never be mixed in a room");
+
+    // Verify IEP & CBC data appear in snapshot for Exams officer
+    assert!(snap["specialNeeds"].as_array().unwrap().iter().any(|x| x["studentId"] == blue_id && x["extraTimeMinutes"] == 20));
+    assert!(snap["cbcAssessments"].as_array().unwrap().iter().any(|x| x["studentId"] == blue_id && x["level"] == "EE"));
+    assert!(snap["learnerPortfolios"].as_array().unwrap().iter().any(|x| x["studentId"] == blue_id));
+    assert!(snap["schemesOfWork"].as_array().unwrap().iter().any(|x| x["id"] == scheme_id));
+}

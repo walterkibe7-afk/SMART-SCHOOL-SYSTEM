@@ -5,6 +5,7 @@ import {
   AttendanceMark,
   GradeLevel,
   KemisStatus,
+  VerificationStatus,
   RegisterEntry,
   RegisterSubmission,
   StreamName,
@@ -199,7 +200,18 @@ export const RegistrationModule: React.FC = () => {
     status: KemisStatus;
     dateRegistered: string;
     note: string;
-  }>({ upi: '', status: 'Not registered', dateRegistered: '', note: '' });
+    birthCertificateNumber: string;
+    verificationStatus: VerificationStatus;
+    markSynced: boolean;
+  }>({
+    upi: '',
+    status: 'Not registered',
+    dateRegistered: '',
+    note: '',
+    birthCertificateNumber: '',
+    verificationStatus: 'pending',
+    markSynced: false,
+  });
 
   const noUpiStudents = useMemo(
     () => state.students.filter((s) => !s.kemis.upi),
@@ -221,7 +233,8 @@ export const RegistrationModule: React.FC = () => {
       return (
         s.name.toLowerCase().includes(q) ||
         s.admissionNumber.toLowerCase().includes(q) ||
-        s.kemis.upi.toLowerCase().includes(q)
+        s.kemis.upi.toLowerCase().includes(q) ||
+        (s.kemis.birthCertificateNumber ?? '').toLowerCase().includes(q)
       );
     });
   }, [state.students, kemisFilter, kemisQuery]);
@@ -235,6 +248,9 @@ export const RegistrationModule: React.FC = () => {
       status: stu.kemis.status,
       dateRegistered: stu.kemis.dateRegistered || getTodayISO(),
       note: stu.kemis.note,
+      birthCertificateNumber: stu.kemis.birthCertificateNumber ?? '',
+      verificationStatus: stu.kemis.verificationStatus ?? 'pending',
+      markSynced: false,
     });
   };
 
@@ -245,6 +261,9 @@ export const RegistrationModule: React.FC = () => {
       status: kemisDraft.status,
       dateRegistered: kemisDraft.status === 'Not registered' ? '' : kemisDraft.dateRegistered,
       note: kemisDraft.note.trim(),
+      birthCertificateNumber: kemisDraft.birthCertificateNumber.trim(),
+      verificationStatus: kemisDraft.verificationStatus,
+      markSynced: kemisDraft.markSynced,
     });
     setEditingKemisAdm(null);
   };
@@ -588,6 +607,12 @@ export const RegistrationModule: React.FC = () => {
                           <span className="font-mono tabular-nums text-[13px] font-medium text-slate-600">
                             {formatDateDDMMYYYY(sub.date)}
                           </span>
+                          {sub.syncStatus === 'pending_offline' && (
+                            <StatusLabel severity="amber">
+                              <WifiOff className="w-3 h-3 mr-1 inline" />
+                              Pending sync
+                            </StatusLabel>
+                          )}
                         </div>
                         <p className="mt-1 text-[13px] text-slate-600 font-mono tabular-nums">
                           {sub.teacherName} · {formatTimeEAT(sub.submittedAt)} · P:{present} A:{absent} L:{late}
@@ -735,8 +760,11 @@ export const RegistrationModule: React.FC = () => {
                   <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
                     <th className="py-3 px-4 whitespace-nowrap">Admission No.</th>
                     <th className="py-3 px-4 whitespace-nowrap">UPI</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Birth Cert No.</th>
                     <th className="py-3 px-4 whitespace-nowrap">KEMIS Status</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Verification</th>
                     <th className="py-3 px-4 whitespace-nowrap">Date Registered</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Last Synced</th>
                     <th className="py-3 px-4">Note</th>
                     <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
                   </tr>
@@ -749,6 +777,9 @@ export const RegistrationModule: React.FC = () => {
                       </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                         {s.kemis.upi || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {s.kemis.birthCertificateNumber || '—'}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusLabel
@@ -763,8 +794,24 @@ export const RegistrationModule: React.FC = () => {
                           {s.kemis.status}
                         </StatusLabel>
                       </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <StatusLabel
+                          severity={
+                            s.kemis.verificationStatus === 'verified'
+                              ? 'green'
+                              : s.kemis.verificationStatus === 'rejected'
+                                ? 'red'
+                                : 'amber'
+                          }
+                        >
+                          {s.kemis.verificationStatus ?? 'pending'}
+                        </StatusLabel>
+                      </td>
                       <td className="py-3 px-4 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         {formatDateDDMMYYYY(s.kemis.dateRegistered)}
+                      </td>
+                      <td className="py-3 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap text-[12px]">
+                        {s.kemis.lastSyncedAt ? formatDateDDMMYYYY(s.kemis.lastSyncedAt.slice(0, 10)) : '—'}
                       </td>
                       <td className="py-3 px-4 text-slate-600 min-w-[200px]">
                         {s.kemis.note || '—'}
@@ -787,26 +834,50 @@ export const RegistrationModule: React.FC = () => {
             title={`Update KEMIS · ${editingKemisAdm ?? ''}`}
           >
             <div className="space-y-4">
-              <Field label="UPI">
-                <input
-                  type="text"
-                  value={kemisDraft.upi}
-                  onChange={(e) => setKemisDraft({ ...kemisDraft, upi: e.target.value })}
-                  placeholder="e.g. KE-2026-501234"
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="KEMIS status">
-                <select
-                  value={kemisDraft.status}
-                  onChange={(e) => setKemisDraft({ ...kemisDraft, status: e.target.value as KemisStatus })}
-                  className={inputClass}
-                >
-                  <option value="Not registered">Not registered</option>
-                  <option value="Registered">Registered</option>
-                  <option value="Needs fixing">Needs fixing</option>
-                </select>
-              </Field>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="UPI">
+                  <input
+                    type="text"
+                    value={kemisDraft.upi}
+                    onChange={(e) => setKemisDraft({ ...kemisDraft, upi: e.target.value })}
+                    placeholder="e.g. KE-2026-501234"
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Birth Certificate Number">
+                  <input
+                    type="text"
+                    value={kemisDraft.birthCertificateNumber}
+                    onChange={(e) => setKemisDraft({ ...kemisDraft, birthCertificateNumber: e.target.value })}
+                    placeholder="e.g. BC-9876543"
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="KEMIS status">
+                  <select
+                    value={kemisDraft.status}
+                    onChange={(e) => setKemisDraft({ ...kemisDraft, status: e.target.value as KemisStatus })}
+                    className={inputClass}
+                  >
+                    <option value="Not registered">Not registered</option>
+                    <option value="Registered">Registered</option>
+                    <option value="Needs fixing">Needs fixing</option>
+                  </select>
+                </Field>
+                <Field label="Verification status">
+                  <select
+                    value={kemisDraft.verificationStatus}
+                    onChange={(e) => setKemisDraft({ ...kemisDraft, verificationStatus: e.target.value as VerificationStatus })}
+                    className={inputClass}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="verified">Verified</option>
+                    <option value="rejected">Rejected</option>
+                  </select>
+                </Field>
+              </div>
               <Field label="Date registered">
                 <input
                   type="date"
@@ -815,6 +886,14 @@ export const RegistrationModule: React.FC = () => {
                   className={inputClass}
                 />
               </Field>
+              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={kemisDraft.markSynced}
+                  onChange={(e) => setKemisDraft({ ...kemisDraft, markSynced: e.target.checked })}
+                />
+                <span>Record KEMIS sync timestamp as now</span>
+              </label>
               <Field label="Note">
                 <textarea
                   rows={2}

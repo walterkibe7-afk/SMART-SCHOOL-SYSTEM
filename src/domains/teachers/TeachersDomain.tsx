@@ -21,9 +21,10 @@ import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 import { DepartmentsTab } from './DepartmentsTab';
 import { ClassesTab } from './ClassesTab';
 import { TimetableGrid } from './TimetableGrid';
+import { SchemesAndLessonsTab } from './SchemesAndLessonsTab';
 import { PERIODS } from './schoolDay';
 
-type Tab = 'profiles' | 'departments' | 'classes' | 'timetable' | 'attendance' | 'leave';
+type Tab = 'profiles' | 'departments' | 'classes' | 'timetable' | 'schemes' | 'attendance' | 'leave';
 
 // KICD's learning areas across Grades 1 to 6. The server refuses one the chosen class's grade does not have.
 const KICD_SUBJECTS = [
@@ -33,7 +34,7 @@ const KICD_SUBJECTS = [
 ];
 
 export const TeachersDomain: React.FC = () => {
-  const { state, role, activeTeacherId, canAccessClass, addRecord, setSubjectTeacher, updateTeacherAttendance, decideLeave, requestLeave } = useSchool();
+  const { state, role, activeTeacherId, canAccessClass, addRecord, setSubjectTeacher, updateTeacherAttendance, decideLeave, requestLeave, optimizeTimetable } = useSchool();
   const isTeacher = role === 'Teacher';
   // Teachers see only their own profile and leave
   const teachers = isTeacher ? state.teachers.filter((x) => x.id === activeTeacherId) : state.teachers;
@@ -169,6 +170,7 @@ export const TeachersDomain: React.FC = () => {
           { id: 'classes', label: 'Classes', count: classes.length },
           ...(role === 'Admin' ? [{ id: 'departments', label: 'Departments' }] : []),
           { id: 'timetable', label: 'Timetable' },
+          { id: 'schemes', label: 'Schemes & Lessons', count: state.schemesOfWork.length },
           ...(isTeacher ? [] : [{ id: 'attendance', label: 'Attendance' }]),
           { id: 'leave', label: 'Leave', count: pendingLeaves },
         ]}
@@ -216,7 +218,26 @@ export const TeachersDomain: React.FC = () => {
 
       {tab === 'departments' && <DepartmentsTab />}
 
-      {tab === 'timetable' && <TimetableGrid />}
+      {tab === 'timetable' && (
+        <div className="space-y-4">
+          {role === 'Admin' && (
+            <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Timetable Optimizer</h3>
+                <p className="text-xs text-slate-500">
+                  Automatically places missing subject lessons into open slots without double-booking teachers or classes.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => void optimizeTimetable()}>
+                Auto-Schedule Open Slots
+              </Button>
+            </div>
+          )}
+          <TimetableGrid />
+        </div>
+      )}
+
+      {tab === 'schemes' && <SchemesAndLessonsTab />}
 
       {tab === 'attendance' && !isTeacher && (
         <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">

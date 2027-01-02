@@ -10,6 +10,9 @@ import { PaperSheet } from './PaperSheet';
 import { TimetableForm } from './TimetableForm';
 import { ClassResults } from './ClassResults';
 import { ReportCard } from './ReportCard';
+import { CbcCompetencyTab } from './CbcCompetencyTab';
+import { PortfolioTab } from './PortfolioTab';
+import { ExamSeatingTab } from './ExamSeatingTab';
 import {
   PageHeader,
   SegmentedTabs,
@@ -21,7 +24,7 @@ import { RecordForm, toOptions } from '../../components/ui/RecordForm';
 // A programme, not a learning area: it has lessons but no papers.
 const examined = (subject: string) => subject !== 'Pastoral Programme';
 
-type Tab = 'day' | 'marks' | 'calendar' | 'results' | 'report';
+type Tab = 'day' | 'marks' | 'cbc' | 'portfolio' | 'seating' | 'calendar' | 'results' | 'report';
 
 
 export const ExamsDomain: React.FC = () => {
@@ -129,6 +132,9 @@ export const ExamsDomain: React.FC = () => {
         tabs={[
           { id: 'day', label: 'Exam day' },
           { id: 'marks', label: 'Marks Entry', count: missingCount },
+          { id: 'cbc', label: 'CBC Competencies' },
+          { id: 'portfolio', label: 'Portfolios', count: state.learnerPortfolios.length },
+          { id: 'seating', label: 'Exam Seating' },
           { id: 'calendar', label: 'Calendar', count: state.examEvents.length },
           ...(resultClasses.length > 0 ? [{ id: 'results', label: 'Results' }, { id: 'report', label: 'Report Card Preview' }] : []),
         ]}
@@ -137,6 +143,12 @@ export const ExamsDomain: React.FC = () => {
       />
 
       {tab === 'day' && <ExamDay emptyText="No papers today, and no marks waiting." />}
+
+      {tab === 'cbc' && <CbcCompetencyTab />}
+
+      {tab === 'portfolio' && <PortfolioTab />}
+
+      {tab === 'seating' && <ExamSeatingTab />}
 
       {tab === 'marks' && (
         <div className="space-y-4">

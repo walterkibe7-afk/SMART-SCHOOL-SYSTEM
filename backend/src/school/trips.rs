@@ -1,6 +1,6 @@
 //! Bus trips. Each pupil on the route is marked as they board and leave, which their parent follows.
 
-use super::{allow, one_of, optional, record, refused, required, today};
+use super::{allow, expected_timestamp, one_of, optional, record, refused, required, today};
 use crate::{
     auth::User,
     error::{reject, Result},
@@ -79,24 +79,45 @@ pub async fn mark(
 ) -> Result<StatusCode> {
     allow(&user, &CREW)?;
     let status = one_of(&body, "status", &["Waiting", "On bus", "Dropped off", "Not riding"])?;
+    let expected = expected_timestamp(&body)?;
     let mut tx = state.db.begin().await?;
     running(&mut tx, &id).await?;
+    let current: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT p.status, s.admission_number,
+             CASE WHEN $3::text IS NULL THEN false ELSE p.updated_at > $3::timestamptz END
+         FROM bus_trip_pupils p JOIN students s ON s.id = p.student_id
+         WHERE p.trip_id::text = $1 AND p.student_id::text = $2 FOR UPDATE OF p",
+    )
+    .bind(&id)
+    .bind(&student)
+    .bind(&expected)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((current_status, admission, stale)) = current else {
+        return reject(StatusCode::NOT_FOUND, "Pupil is not on this trip.");
+    };
+    if stale {
+        return reject(
+            StatusCode::CONFLICT,
+            "This pupil's boarding status was updated on the server after your offline copy was cached. Refresh to see the latest status.",
+        );
+    }
     // Nobody can be dropped off who never got on.
-    let row: Option<(String,)> = sqlx::query_as(
-        "UPDATE bus_trip_pupils p SET status = $3,
+    if status == "Dropped off" && current_status != "On bus" {
+        return reject(StatusCode::CONFLICT, "Mark this pupil as on the bus first.");
+    }
+    sqlx::query(
+        "UPDATE bus_trip_pupils SET status = $3,
              boarded_at = CASE $3 WHEN 'On bus' THEN coalesce(boarded_at, now()) WHEN 'Dropped off' THEN boarded_at END,
-             dropped_at = CASE $3 WHEN 'Dropped off' THEN now() END
-         FROM students s WHERE s.id = p.student_id AND p.trip_id::text = $1 AND p.student_id::text = $2
-             AND ($3 <> 'Dropped off' OR p.status = 'On bus') RETURNING s.admission_number",
+             dropped_at = CASE $3 WHEN 'Dropped off' THEN now() END,
+             updated_at = now()
+         WHERE trip_id::text = $1 AND student_id::text = $2",
     )
     .bind(&id)
     .bind(&student)
     .bind(&status)
-    .fetch_optional(&mut *tx)
+    .execute(&mut *tx)
     .await?;
-    let Some((admission,)) = row else {
-        return reject(StatusCode::CONFLICT, "Mark this pupil as on the bus first.");
-    };
     tx.commit().await?;
     record(&state, &user, "Transport", "Pupil Marked", &format!("{admission}: {status}")).await?;
     Ok(StatusCode::NO_CONTENT)

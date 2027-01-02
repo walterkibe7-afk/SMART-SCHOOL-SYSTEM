@@ -25,14 +25,181 @@ SELECT coalesce(json_agg(json_build_object(
     'guardianIds', (SELECT coalesce(json_agg(g.guardian_id), '[]') FROM student_guardians g WHERE g.student_id = s.id),
     'transportRouteId', s.transport_route_id, 'stopId', s.stop_id, 'eveningStopId', s.evening_stop_id, 'boardingStatus', s.boarding_status,
     'healthNote', s.health_note, 'disciplineNote', s.discipline_note,
+    'healthRecord', json_build_object(
+        'bloodGroup', coalesce(hr.blood_group, ''),
+        'allergies', coalesce(hr.allergies, ''),
+        'chronicConditions', coalesce(hr.chronic_conditions, ''),
+        'medicalNotes', coalesce(hr.medical_notes, ''),
+        'lastCheckupDate', coalesce(hr.last_checkup_date::text, ''),
+        'nhifNumber', coalesce(hr.nhif_number, '')
+    ),
+    'boarding', CASE WHEN ba.id IS NOT NULL THEN json_build_object(
+        'dormitoryId', ba.dormitory_id,
+        'dormitoryName', coalesce(d.name, ''),
+        'bedNumber', ba.bed_number,
+        'status', ba.status,
+        'assignedAt', ba.assigned_at
+    ) END,
     'home', CASE WHEN s.home_lat IS NOT NULL THEN
         json_build_object('lat', s.home_lat, 'lng', s.home_lng, 'landmark', s.home_landmark) END,
     'termFeeKES', s.term_fee, 'transportFeeKES', s.transport_fee, 'feePaidKES', s.fee_paid,
-    'feeBalanceKES', greatest(s.term_fee + s.transport_fee + s.fee_brought_forward - s.fee_paid, 0),
+    'penaltiesKES', coalesce((SELECT sum(fp.amount) FROM fee_penalties fp JOIN current_term ct ON fp.year = ct.year AND fp.term = ct.term WHERE fp.student_id = s.id), 0),
+    'feeBalanceKES', greatest(s.term_fee + s.transport_fee + s.fee_brought_forward + coalesce((SELECT sum(fp.amount) FROM fee_penalties fp JOIN current_term ct ON fp.year = ct.year AND fp.term = ct.term WHERE fp.student_id = s.id), 0) - s.fee_paid, 0),
+    'creditKES', greatest(s.fee_paid - (s.term_fee + s.transport_fee + s.fee_brought_forward + coalesce((SELECT sum(fp.amount) FROM fee_penalties fp JOIN current_term ct ON fp.year = ct.year AND fp.term = ct.term WHERE fp.student_id = s.id), 0)), 0),
     'broughtForwardKES', s.fee_brought_forward,
-    'kemis', json_build_object('admissionNumber', s.admission_number, 'upi', s.kemis_upi,
-        'status', s.kemis_status, 'dateRegistered', coalesce(s.kemis_date::text, ''), 'note', s.kemis_note)
-) ORDER BY s.admission_number DESC), '[]')::text FROM students s"#;
+    'kemis', json_build_object(
+        'admissionNumber', s.admission_number,
+        'upi', s.kemis_upi,
+        'status', s.kemis_status,
+        'dateRegistered', coalesce(s.kemis_date::text, ''),
+        'note', s.kemis_note,
+        'birthCertificateNumber', coalesce(gr.birth_certificate_number, ''),
+        'verificationStatus', coalesce(gr.verification_status, 'pending'),
+        'lastSyncedAt', coalesce(gr.last_synced_at::text, '')
+    )
+) ORDER BY s.admission_number DESC), '[]')::text
+FROM students s
+LEFT JOIN student_health_records hr ON hr.student_id = s.id
+LEFT JOIN student_government_records gr ON gr.student_id = s.id
+LEFT JOIN student_boarding_assignments ba ON ba.student_id = s.id
+LEFT JOIN dormitories d ON d.id = ba.dormitory_id"#;
+
+const DISCIPLINE_RECORDS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', r.id, 'studentId', r.student_id, 'incidentType', r.incident_type,
+    'description', r.description, 'reportedBy', r.reported_by, 'actionTaken', r.action_taken,
+    'suspensionDays', r.suspension_days, 'incidentDate', r.incident_date,
+    'parentVisible', r.parent_visible, 'resolved', r.resolved, 'createdAt', r.created_at
+) ORDER BY r.incident_date DESC, r.created_at DESC), '[]')::text
+FROM student_discipline_records r"#;
+
+const LEADERSHIP_ROLES: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', l.id, 'studentId', l.student_id, 'roleTitle', l.role_title, 'scope', l.scope,
+    'dateAssigned', l.date_assigned, 'dateEnded', coalesce(l.date_ended::text, ''), 'notes', l.notes
+) ORDER BY l.date_assigned DESC, l.created_at DESC), '[]')::text
+FROM student_leadership_roles l"#;
+
+const CLUBS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', c.id, 'name', c.name, 'category', c.category,
+    'patronTeacherId', coalesce(c.patron_teacher_id::text, ''),
+    'patronTeacherName', coalesce(t.name, ''),
+    'meetingDay', c.meeting_day, 'description', c.description
+) ORDER BY c.name), '[]')::text
+FROM clubs c LEFT JOIN teachers t ON t.id = c.patron_teacher_id"#;
+
+const CLUB_MEMBERSHIPS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', m.id, 'clubId', m.club_id, 'clubName', c.name, 'clubCategory', c.category,
+    'studentId', m.student_id, 'role', m.role, 'dateJoined', m.date_joined,
+    'dateLeft', coalesce(m.date_left::text, '')
+) ORDER BY c.name, m.role), '[]')::text
+FROM student_club_memberships m JOIN clubs c ON c.id = m.club_id"#;
+
+const COMPETITIONS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', c.id, 'studentId', c.student_id, 'eventName', c.event_name, 'category', c.category,
+    'level', c.level, 'award', c.award, 'eventDate', c.event_date, 'notes', c.notes
+) ORDER BY c.event_date DESC, c.created_at DESC), '[]')::text
+FROM student_competitions c"#;
+
+const DORMITORIES: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', d.id, 'name', d.name, 'gender', d.gender, 'capacity', d.capacity,
+    'houseMaster', d.house_master,
+    'occupied', (SELECT count(*) FROM student_boarding_assignments ba WHERE ba.dormitory_id = d.id AND ba.status = 'Active')
+) ORDER BY d.name), '[]')::text
+FROM dormitories d"#;
+
+const CBC_STRANDS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', st.id, 'learningArea', st.learning_area, 'grade', st.grade,
+    'code', st.code, 'name', st.name, 'sortOrder', st.sort_order,
+    'subStrands', (
+        SELECT coalesce(json_agg(json_build_object(
+            'id', ss.id, 'strandId', ss.strand_id, 'code', ss.code, 'name', ss.name, 'sortOrder', ss.sort_order,
+            'competencies', (
+                SELECT coalesce(json_agg(json_build_object(
+                    'id', c.id, 'subStrandId', c.sub_strand_id, 'code', c.code,
+                    'description', c.description, 'sortOrder', c.sort_order
+                ) ORDER BY c.sort_order, c.code, c.description), '[]')
+                FROM cbc_competencies c WHERE c.sub_strand_id = ss.id
+            )
+        ) ORDER BY ss.sort_order, ss.code, ss.name), '[]')
+        FROM cbc_sub_strands ss WHERE ss.strand_id = st.id
+    )
+) ORDER BY st.grade, st.learning_area, st.sort_order, st.name), '[]')::text
+FROM cbc_strands st"#;
+
+const CBC_ASSESSMENTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', a.id, 'studentId', a.student_id, 'competencyId', a.competency_id,
+    'term', a.term, 'year', a.year, 'level', a.level,
+    'evidenceNote', a.evidence_note, 'assessedBy', coalesce(a.assessed_by::text, ''),
+    'assessedAt', a.assessed_at
+) ORDER BY a.assessed_at DESC), '[]')::text
+FROM cbc_assessments a"#;
+
+const LEARNER_PORTFOLIOS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', p.id, 'studentId', p.student_id, 'learningArea', p.learning_area,
+    'strandId', coalesce(p.strand_id::text, ''), 'title', p.title,
+    'observation', p.observation, 'evidenceType', p.evidence_type,
+    'evidenceUrl', p.evidence_url, 'term', p.term, 'year', p.year,
+    'recordedBy', coalesce(t.name, ''), 'createdAt', p.created_at
+) ORDER BY p.created_at DESC), '[]')::text
+FROM learner_portfolios p LEFT JOIN teachers t ON t.id = p.recorded_by"#;
+
+const SCHEMES_OF_WORK: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', s.id, 'grade', s.grade, 'learningArea', s.learning_area,
+    'term', s.term, 'year', s.year, 'week', s.week,
+    'strand', s.strand, 'subStrand', s.sub_strand, 'lessonTopic', s.lesson_topic,
+    'learningOutcomes', s.learning_outcomes, 'resources', s.resources,
+    'assessmentMethod', s.assessment_method, 'status', s.status,
+    'teacherId', coalesce(s.teacher_id::text, ''), 'teacherName', coalesce(t.name, '')
+) ORDER BY s.year DESC, s.term, s.grade, s.learning_area, s.week), '[]')::text
+FROM schemes_of_work s LEFT JOIN teachers t ON t.id = s.teacher_id"#;
+
+const LESSON_PLANS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', l.id, 'schemeId', coalesce(l.scheme_id::text, ''),
+    'grade', l.grade, 'stream', l.stream, 'learningArea', l.learning_area,
+    'lessonDate', l.lesson_date, 'lessonTime', l.lesson_time,
+    'objectives', l.objectives, 'activities', l.activities, 'reflection', l.reflection,
+    'teacherId', coalesce(l.teacher_id::text, ''), 'teacherName', coalesce(t.name, '')
+) ORDER BY l.lesson_date DESC, l.created_at DESC), '[]')::text
+FROM lesson_plans l LEFT JOIN teachers t ON t.id = l.teacher_id"#;
+
+const SPECIAL_NEEDS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', sn.id, 'studentId', sn.student_id, 'category', sn.category,
+    'accommodations', sn.accommodations, 'extraTimeMinutes', sn.extra_time_minutes,
+    'iepGoals', sn.iep_goals, 'supportStrategies', sn.support_strategies,
+    'reviewDate', coalesce(sn.review_date::text, ''), 'status', sn.status,
+    'updatedBy', sn.updated_by, 'updatedAt', sn.updated_at
+) ORDER BY sn.updated_at DESC), '[]')::text
+FROM student_special_needs sn"#;
+
+const EXAM_ROOMS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', r.id, 'name', r.name, 'capacity', r.capacity,
+    'rowsCount', r.rows_count, 'colsCount', r.cols_count
+) ORDER BY r.name), '[]')::text
+FROM exam_rooms r"#;
+
+const EXAM_SEATING_PLANS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', sp.id, 'examName', sp.exam_name, 'roomId', sp.room_id,
+    'roomName', r.name, 'studentId', sp.student_id,
+    'studentName', s.name, 'admissionNumber', s.admission_number,
+    'seatNumber', sp.seat_number, 'seatLabel', sp.seat_label,
+    'grade', sp.grade, 'stream', sp.stream
+) ORDER BY sp.exam_name, r.name, sp.seat_number), '[]')::text
+FROM exam_seating_plans sp
+JOIN exam_rooms r ON r.id = sp.room_id
+JOIN students s ON s.id = sp.student_id"#;
 
 const GUARDIANS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
@@ -83,7 +250,7 @@ const REGISTERS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', r.id, 'date', r.date, 'lesson', r.subject || ' (' || r.period || ')', 'subject', r.subject,
     'period', r.period, 'grade', r.grade, 'stream', r.stream, 'teacherId', coalesce(r.teacher_id::text, ''),
-    'teacherName', r.teacher_name, 'note', r.note, 'submittedAt', r.submitted_at, 'syncStatus', 'synced',
+    'teacherName', r.teacher_name, 'note', r.note, 'submittedAt', r.submitted_at, 'updatedAt', r.updated_at, 'syncStatus', 'synced',
     'entries', (SELECT coalesce(json_agg(json_build_object('studentId', s.id,
         'admissionNumber', s.admission_number, 'studentName', s.name, 'status', e.mark)
         ORDER BY s.admission_number), '[]')
@@ -98,7 +265,9 @@ const PAYMENTS: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', p.id, 'receiptCode', p.receipt_code, 'accountNumber', p.account_number, 'payerName', p.payer_name,
     'payerPhone', p.payer_phone, 'amountKES', p.amount, 'paidAt', p.paid_at, 'matchedStudentId', p.student_id,
-    'status', CASE WHEN p.student_id IS NULL THEN 'Unmatched' ELSE 'Matched' END, 'method', p.method
+    'status', CASE WHEN p.student_id IS NULL THEN 'Unmatched' ELSE 'Matched' END, 'method', p.method,
+    'allocations', (SELECT coalesce(json_agg(json_build_object('votehead', pa.votehead, 'amountKES', pa.amount)
+        ORDER BY pa.created_at, pa.votehead), '[]') FROM payment_allocations pa WHERE pa.payment_id = p.id)
 ) ORDER BY p.paid_at DESC), '[]')::text FROM payments p"#;
 
 // $1 holds today's date and the time. "missing" counts the pupils of a paper that has started
@@ -171,7 +340,7 @@ SELECT coalesce(json_agg(json_build_object(
     'regNumber', t.reg_number, 'routeName', t.route_name, 'driverName', t.driver_name, 'note', t.note,
     'startedAt', t.started_at, 'endedAt', t.ended_at,
     'pupils', (SELECT coalesce(json_agg(json_build_object('studentId', s.id, 'studentName', s.name,
-        'status', p.status, 'boardedAt', p.boarded_at, 'droppedAt', p.dropped_at) ORDER BY s.name), '[]')
+        'status', p.status, 'boardedAt', p.boarded_at, 'droppedAt', p.dropped_at, 'updatedAt', p.updated_at) ORDER BY s.name), '[]')
         FROM bus_trip_pupils p JOIN students s ON s.id = p.student_id WHERE p.trip_id = t.id)
 ) ORDER BY t.started_at DESC), '[]')::text
 FROM bus_trips t WHERE t.date > ($1::text[])[1]::date - 30"#;
@@ -200,8 +369,70 @@ JOIN teachers t ON t.id = n.teacher_id"#;
 const FEES: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
     'id', 'fs-' || f.grade, 'grade', f.grade, 'tuitionKES', f.tuition, 'mealsKES', f.meals,
-    'activityKES', f.activity, 'booksLevyKES', f.books
+    'activityKES', f.activity, 'booksLevyKES', f.books, 'examKES', f.exam, 'developmentKES', f.development
 ) ORDER BY f.grade), '[]')::text FROM term_fees f"#;
+
+const VOTEHEAD_PRIORITIES: &str = r#"
+SELECT coalesce(json_agg(vp.votehead ORDER BY vp.priority), '[]')::text FROM votehead_priorities vp"#;
+
+const PENALTIES: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', fp.id, 'studentId', fp.student_id, 'admissionNumber', s.admission_number,
+    'studentName', s.name, 'year', fp.year, 'term', fp.term,
+    'amountKES', fp.amount, 'category', fp.category, 'reason', fp.reason,
+    'recordedBy', fp.recorded_by, 'createdAt', fp.created_at
+) ORDER BY fp.created_at DESC), '[]')::text
+FROM fee_penalties fp JOIN students s ON s.id = fp.student_id"#;
+
+const FEE_LEDGER_SNAPSHOTS: &str = r#"
+SELECT coalesce(json_agg(json_build_object(
+    'id', l.id, 'studentId', l.student_id, 'year', l.year, 'term', l.term,
+    'grade', l.grade, 'stream', l.stream, 'broughtForwardKES', l.brought_forward,
+    'tuitionKES', l.tuition, 'mealsKES', l.meals, 'activityKES', l.activity,
+    'booksLevyKES', l.books, 'examKES', l.exam, 'developmentKES', l.development,
+    'transportKES', l.transport, 'penaltiesKES', l.penalties,
+    'paidKES', l.paid, 'closingBalanceKES', l.closing_balance, 'closedAt', l.closed_at
+) ORDER BY l.year DESC, l.term DESC), '[]')::text
+FROM fee_ledger_snapshots l"#;
+
+const VOTEHEAD_COLLECTIONS: &str = r#"
+WITH cur AS (SELECT year, term FROM current_term),
+charges AS (
+    SELECT 'Brought Forward' AS votehead, coalesce(sum(greatest(s.fee_brought_forward, 0)), 0) AS charged
+    FROM students s WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Penalty', coalesce((SELECT sum(fp.amount) FROM fee_penalties fp, cur WHERE fp.year = cur.year AND fp.term = cur.term), 0)
+    UNION ALL
+    SELECT 'Lunch/Kitchen', coalesce(sum(f.meals), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Transport', coalesce(sum(s.transport_fee), 0) FROM students s WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Tuition', coalesce(sum(f.tuition), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Exam', coalesce(sum(f.exam), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Activity', coalesce(sum(f.activity), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Books', coalesce(sum(f.books), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+    UNION ALL
+    SELECT 'Development', coalesce(sum(f.development), 0) FROM students s JOIN term_fees f ON f.grade = s.grade WHERE s.status = 'Active'
+),
+collected AS (
+    SELECT pa.votehead, coalesce(sum(pa.amount), 0) AS paid
+    FROM payment_allocations pa, cur
+    WHERE pa.year = cur.year AND pa.term = cur.term
+    GROUP BY pa.votehead
+)
+SELECT coalesce(json_agg(json_build_object(
+    'votehead', vp.votehead,
+    'priority', vp.priority,
+    'chargedKES', coalesce(ch.charged, 0),
+    'collectedKES', coalesce(co.paid, 0),
+    'outstandingKES', greatest(coalesce(ch.charged, 0) - coalesce(co.paid, 0), 0)
+) ORDER BY vp.priority), '[]')::text
+FROM votehead_priorities vp
+LEFT JOIN charges ch ON ch.votehead = vp.votehead
+LEFT JOIN collected co ON co.votehead = vp.votehead"#;
 
 const AUDIT: &str = r#"
 SELECT coalesce(json_agg(json_build_object(
@@ -230,14 +461,24 @@ fn linked(row: &Value, key: &str, ids: &[String]) -> bool {
 fn trim_student(student: &mut Value, role: &str) {
     let fees = matches!(role, "Admin" | "Registrar" | "Bursar" | "Parent");
     if !fees {
-        for key in ["termFeeKES", "transportFeeKES", "feePaidKES", "feeBalanceKES", "broughtForwardKES"] {
+        for key in ["termFeeKES", "transportFeeKES", "feePaidKES", "penaltiesKES", "feeBalanceKES", "creditKES", "broughtForwardKES"] {
             student[key] = json!(0);
         }
     }
     if !matches!(role, "Admin" | "Registrar") {
         let admission = student["admissionNumber"].clone();
-        student["kemis"] = json!({ "admissionNumber": admission, "upi": "", "status": "Not registered",
-            "dateRegistered": "", "note": "" });
+        student["kemis"] = json!({
+            "admissionNumber": admission, "upi": "", "status": "Not registered",
+            "dateRegistered": "", "note": "", "birthCertificateNumber": "",
+            "verificationStatus": "pending", "lastSyncedAt": ""
+        });
+    }
+    if !matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent") {
+        student["healthRecord"] = json!({
+            "bloodGroup": "", "allergies": "", "chronicConditions": "",
+            "medicalNotes": "", "lastCheckupDate": "", "nhifNumber": ""
+        });
+        student["boarding"] = Value::Null;
     }
     if !matches!(role, "Admin" | "Teacher") {
         student["healthNote"] = json!("");
@@ -523,7 +764,128 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         _ => {}
     }
 
-    let fees = if matches!(role, "Admin" | "Registrar" | "Bursar") { rows(db, FEES, None).await? } else { Vec::new() };
+    let fees = if matches!(role, "Admin" | "Registrar" | "Bursar" | "Parent") { rows(db, FEES, None).await? } else { Vec::new() };
+    let votehead_priorities = if matches!(role, "Admin" | "Bursar" | "Kitchen manager") {
+        rows(db, VOTEHEAD_PRIORITIES, None).await?
+    } else {
+        Vec::new()
+    };
+    let votehead_collections = if matches!(role, "Admin" | "Bursar" | "Kitchen manager") {
+        rows(db, VOTEHEAD_COLLECTIONS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut penalties = if matches!(role, "Admin" | "Bursar" | "Parent") {
+        rows(db, PENALTIES, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut ledger_snapshots = if matches!(role, "Admin" | "Registrar" | "Bursar" | "Parent") {
+        rows(db, FEE_LEDGER_SNAPSHOTS, None).await?
+    } else {
+        Vec::new()
+    };
+    if role == "Parent" {
+        penalties.retain(|p| has(&student_ids, text(p, "studentId")));
+        ledger_snapshots.retain(|l| has(&student_ids, text(l, "studentId")));
+    }
+    let mut discipline_records = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent") {
+        rows(db, DISCIPLINE_RECORDS, None).await?
+    } else {
+        Vec::new()
+    };
+    match role {
+        "Teacher" => {
+            let own: Vec<String> = students
+                .iter()
+                .filter(|s| has(&in_charge, &class_of(s)))
+                .map(|s| text(s, "id").to_owned())
+                .collect();
+            discipline_records.retain(|r| has(&own, text(r, "studentId")));
+        }
+        "Parent" => {
+            discipline_records.retain(|r| has(&student_ids, text(r, "studentId")) && r["parentVisible"] == true);
+        }
+        _ => {}
+    }
+
+    let mut leadership_roles = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent" | "Exams officer" | "Sports master") {
+        rows(db, LEADERSHIP_ROLES, None).await?
+    } else {
+        Vec::new()
+    };
+    let clubs = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent" | "Exams officer" | "Sports master") {
+        rows(db, CLUBS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut club_memberships = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent" | "Exams officer" | "Sports master") {
+        rows(db, CLUB_MEMBERSHIPS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut competitions = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent" | "Exams officer" | "Sports master") {
+        rows(db, COMPETITIONS, None).await?
+    } else {
+        Vec::new()
+    };
+    if matches!(role, "Teacher" | "Parent") {
+        leadership_roles.retain(|r| has(&student_ids, text(r, "studentId")));
+        club_memberships.retain(|r| has(&student_ids, text(r, "studentId")));
+        competitions.retain(|r| has(&student_ids, text(r, "studentId")));
+    }
+    let dormitories = if matches!(role, "Admin" | "Registrar" | "Teacher" | "Parent") {
+        rows(db, DORMITORIES, None).await?
+    } else {
+        Vec::new()
+    };
+
+    let cbc_strands = if matches!(role, "Admin" | "Exams officer" | "Teacher" | "Parent") {
+        rows(db, CBC_STRANDS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut cbc_assessments = if matches!(role, "Admin" | "Exams officer" | "Teacher" | "Parent") {
+        rows(db, CBC_ASSESSMENTS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut learner_portfolios = if matches!(role, "Admin" | "Exams officer" | "Teacher" | "Parent") {
+        rows(db, LEARNER_PORTFOLIOS, None).await?
+    } else {
+        Vec::new()
+    };
+    let schemes_of_work = if matches!(role, "Admin" | "Exams officer" | "Teacher") {
+        rows(db, SCHEMES_OF_WORK, None).await?
+    } else {
+        Vec::new()
+    };
+    let lesson_plans = if matches!(role, "Admin" | "Exams officer" | "Teacher") {
+        rows(db, LESSON_PLANS, None).await?
+    } else {
+        Vec::new()
+    };
+    let mut special_needs = if matches!(role, "Admin" | "Registrar" | "Exams officer" | "Teacher" | "Parent") {
+        rows(db, SPECIAL_NEEDS, None).await?
+    } else {
+        Vec::new()
+    };
+    if matches!(role, "Teacher" | "Parent") {
+        cbc_assessments.retain(|r| has(&student_ids, text(r, "studentId")));
+        learner_portfolios.retain(|r| has(&student_ids, text(r, "studentId")));
+        special_needs.retain(|r| has(&student_ids, text(r, "studentId")));
+    }
+    let exam_rooms = if matches!(role, "Admin" | "Exams officer" | "Teacher") {
+        rows(db, EXAM_ROOMS, None).await?
+    } else {
+        Vec::new()
+    };
+    let exam_seating_plans = if matches!(role, "Admin" | "Exams officer" | "Teacher") {
+        rows(db, EXAM_SEATING_PLANS, None).await?
+    } else {
+        Vec::new()
+    };
+
     let (year, term, started): (i32, String, Option<String>) =
         sqlx::query_as("SELECT year, term, started::text FROM current_term").fetch_one(db).await?;
     let audit = if role == "Admin" { rows(db, AUDIT, None).await? } else { Vec::new() };
@@ -539,7 +901,17 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "term": term,
         "termStarted": started,
         "feeStructures": fees,
+        "voteheadPriorities": votehead_priorities,
+        "voteheadCollections": votehead_collections,
+        "feePenalties": penalties,
+        "feeLedgerSnapshots": ledger_snapshots,
         "students": students,
+        "disciplineRecords": discipline_records,
+        "leadershipRoles": leadership_roles,
+        "clubs": clubs,
+        "clubMemberships": club_memberships,
+        "competitions": competitions,
+        "dormitories": dormitories,
         "guardians": guardians,
         "teachers": teachers,
         "timetable": timetable,
@@ -558,6 +930,14 @@ pub async fn school(State(state): State<AppState>, Extension(user): Extension<Us
         "auditLogs": audit,
     });
     if let Some(all) = all.as_object_mut() {
+        all.insert("cbcStrands".into(), json!(cbc_strands));
+        all.insert("cbcAssessments".into(), json!(cbc_assessments));
+        all.insert("learnerPortfolios".into(), json!(learner_portfolios));
+        all.insert("schemesOfWork".into(), json!(schemes_of_work));
+        all.insert("lessonPlans".into(), json!(lesson_plans));
+        all.insert("specialNeeds".into(), json!(special_needs));
+        all.insert("examRooms".into(), json!(exam_rooms));
+        all.insert("examSeatingPlans".into(), json!(exam_seating_plans));
         all.append(&mut lists);
     }
     Ok(Json(all))

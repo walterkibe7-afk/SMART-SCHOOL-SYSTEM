@@ -1,5 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, useAuth } from '../auth';
+import { ApiError, api, useAuth } from '../auth';
+import {
+  OfflineMutation,
+  isOfflineError,
+  listQueuedMutations,
+  loadCachedSnapshot,
+  newMutationId,
+  putQueuedMutation,
+  removeQueuedMutation,
+  saveCachedSnapshot,
+} from './offlineSync';
 
 // ============================================================================
 // 1. CORE TYPES & ROLES
@@ -34,7 +44,7 @@ export const ALL_ROLES: UserRole[] = [
 
 export type GradeLevel = 1 | 2 | 3 | 4 | 5 | 6;
 export type StreamName = 'Blue' | 'Yellow';
-export type StudentStatus = 'Active' | 'Transferred out' | 'Withdrawn';
+export type StudentStatus = 'Active' | 'Transferred out' | 'Withdrawn' | 'Graduated';
 export type KemisStatus = 'Not registered' | 'Registered' | 'Needs fixing';
 export type AttendanceMark = 'Present' | 'Absent' | 'Late';
 export type DomainKey =
@@ -72,6 +82,27 @@ export interface ClassRecord {
   status: StudentStatus;
 }
 
+export type BloodGroup = '' | 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
+export type VerificationStatus = 'pending' | 'verified' | 'rejected';
+export type DisciplineIncidentType =
+  | 'Behavioral'
+  | 'Academic'
+  | 'Attendance'
+  | 'Uniform'
+  | 'Bullying'
+  | 'Property Damage'
+  | 'Other';
+export type ClubCategory =
+  | 'Academic'
+  | 'Religious'
+  | 'Community'
+  | 'Arts & Culture'
+  | 'Sports & Games'
+  | 'STEM & Innovation'
+  | 'Environment';
+export type ClubRole = 'member' | 'secretary' | 'chairperson' | 'treasurer';
+export type CompetitionLevel = 'school' | 'zonal' | 'county' | 'regional' | 'national';
+
 // KEMIS Record (Registrar & Admin only)
 export interface KemisRecord {
   admissionNumber: string;
@@ -79,6 +110,91 @@ export interface KemisRecord {
   status: KemisStatus;
   dateRegistered: string; // YYYY-MM-DD or ''
   note: string;
+  birthCertificateNumber?: string;
+  verificationStatus?: VerificationStatus;
+  lastSyncedAt?: string;
+}
+
+export interface StudentHealthRecord {
+  bloodGroup: BloodGroup;
+  allergies: string;
+  chronicConditions: string;
+  medicalNotes: string;
+  lastCheckupDate: string;
+  nhifNumber: string;
+}
+
+export interface DisciplineRecord {
+  id: string;
+  studentId: string;
+  incidentType: DisciplineIncidentType;
+  description: string;
+  reportedBy: string;
+  actionTaken: string;
+  suspensionDays: number;
+  incidentDate: string;
+  parentVisible: boolean;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface LeadershipRole {
+  id: string;
+  studentId: string;
+  roleTitle: string;
+  scope: string;
+  dateAssigned: string;
+  dateEnded: string;
+  notes: string;
+}
+
+export interface Club {
+  id: string;
+  name: string;
+  category: ClubCategory;
+  patronTeacherId: string;
+  patronTeacherName: string;
+  meetingDay: string;
+  description: string;
+}
+
+export interface ClubMembership {
+  id: string;
+  clubId: string;
+  clubName: string;
+  clubCategory: ClubCategory;
+  studentId: string;
+  role: ClubRole;
+  dateJoined: string;
+  dateLeft: string;
+}
+
+export interface StudentCompetition {
+  id: string;
+  studentId: string;
+  eventName: string;
+  category: string;
+  level: CompetitionLevel;
+  award: string;
+  eventDate: string;
+  notes: string;
+}
+
+export interface Dormitory {
+  id: string;
+  name: string;
+  gender: 'M' | 'F' | 'Mixed';
+  capacity: number;
+  houseMaster: string;
+  occupied: number;
+}
+
+export interface BoardingAssignment {
+  dormitoryId: string;
+  dormitoryName: string;
+  bedNumber: string;
+  status: 'Active' | 'Checked out' | 'Suspended';
+  assignedAt: string;
 }
 
 // Full student entity (never exposed in Class Record view!)
@@ -101,9 +217,11 @@ export interface Student {
   stopId: string | null;
   /** Null when it is the same as the morning's. */
   eveningStopId: string | null;
-  boardingStatus: 'Day' | 'Lunch Program';
+  boardingStatus: 'Day' | 'Lunch Program' | 'Boarding';
   healthNote: string;
   disciplineNote: string;
+  healthRecord?: StudentHealthRecord;
+  boarding?: BoardingAssignment | null;
   feeBalanceKES: number;
   termFeeKES: number;
   /** This term's bus charge, apart from the term fee. */
@@ -111,6 +229,8 @@ export interface Student {
   /** Null when none is recorded, or this role may not see it. */
   home: MapPlace | null;
   feePaidKES: number;
+  penaltiesKES: number;
+  creditKES: number;
   /** Owed from earlier terms, or below zero if overpaid. */
   broughtForwardKES: number;
   kemis: KemisRecord;
@@ -195,6 +315,7 @@ export interface RegisterSubmission {
   /** What the teacher wrote about the lesson. Staff only. */
   note: string;
   submittedAt: string; // ISO
+  updatedAt?: string; // ISO
   syncStatus: 'synced' | 'pending_offline';
   entries: RegisterEntry[];
   corrections: RegisterCorrection[];
@@ -208,6 +329,56 @@ export interface FeeStructure {
   mealsKES: number;
   activityKES: number;
   booksLevyKES: number;
+  examKES: number;
+  developmentKES: number;
+}
+
+export interface PaymentAllocation {
+  votehead: string;
+  amountKES: number;
+}
+
+export interface VoteheadCollection {
+  votehead: string;
+  priority: number;
+  chargedKES: number;
+  collectedKES: number;
+  outstandingKES: number;
+}
+
+export interface FeePenalty {
+  id: string;
+  studentId: string;
+  admissionNumber: string;
+  studentName: string;
+  year: number;
+  term: string;
+  amountKES: number;
+  category: 'Lost Library Book' | 'Broken Lab Equipment' | 'Late Fee' | 'Damage' | 'Other';
+  reason: string;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export interface FeeLedgerSnapshot {
+  id: string;
+  studentId: string;
+  year: number;
+  term: string;
+  grade: GradeLevel;
+  stream: StreamName;
+  broughtForwardKES: number;
+  tuitionKES: number;
+  mealsKES: number;
+  activityKES: number;
+  booksLevyKES: number;
+  examKES: number;
+  developmentKES: number;
+  transportKES: number;
+  penaltiesKES: number;
+  paidKES: number;
+  closingBalanceKES: number;
+  closedAt: string;
 }
 
 export interface FeeInvoice {
@@ -235,6 +406,7 @@ export interface MpesaPayment {
   matchedStudentId: string | null;
   status: 'Matched' | 'Unmatched';
   method: 'M-Pesa Paybill' | 'Bank Transfer' | 'Cash';
+  allocations?: PaymentAllocation[];
 }
 
 export interface ExpenseRecord {
@@ -377,6 +549,8 @@ export interface TripPupil {
   status: RideStatus;
   boardedAt: string | null; // ISO
   droppedAt: string | null; // ISO
+  updatedAt?: string; // ISO
+  pendingSync?: boolean;
 }
 
 export interface BusTrip {
@@ -625,6 +799,137 @@ export interface ExamMark {
   score: number;
 }
 
+export type CbcPerformanceLevel = 'BE' | 'AE' | 'ME' | 'EE';
+
+export interface CbcCompetency {
+  id: string;
+  subStrandId: string;
+  code: string;
+  description: string;
+  sortOrder: number;
+}
+
+export interface CbcSubStrand {
+  id: string;
+  strandId: string;
+  code: string;
+  name: string;
+  sortOrder: number;
+  competencies: CbcCompetency[];
+}
+
+export interface CbcStrand {
+  id: string;
+  learningArea: string;
+  grade: GradeLevel;
+  code: string;
+  name: string;
+  sortOrder: number;
+  subStrands: CbcSubStrand[];
+}
+
+export interface CbcAssessment {
+  id: string;
+  studentId: string;
+  competencyId: string;
+  term: string;
+  year: number;
+  level: CbcPerformanceLevel;
+  evidenceNote: string;
+  assessedBy: string;
+  assessedAt: string;
+}
+
+export type PortfolioEvidenceType = 'Photo' | 'Document' | 'Observation' | 'Project' | 'Audio';
+
+export interface LearnerPortfolioEntry {
+  id: string;
+  studentId: string;
+  learningArea: string;
+  strandId: string;
+  title: string;
+  observation: string;
+  evidenceType: PortfolioEvidenceType;
+  evidenceUrl: string;
+  term: string;
+  year: number;
+  recordedBy: string;
+  createdAt: string;
+}
+
+export type SchemeStatus = 'Planned' | 'In Progress' | 'Completed';
+
+export interface SchemeOfWorkEntry {
+  id: string;
+  grade: GradeLevel;
+  learningArea: string;
+  term: string;
+  year: number;
+  week: number;
+  strand: string;
+  subStrand: string;
+  lessonTopic: string;
+  learningOutcomes: string;
+  resources: string;
+  assessmentMethod: string;
+  status: SchemeStatus;
+  teacherId: string;
+  teacherName: string;
+}
+
+export interface LessonPlanEntry {
+  id: string;
+  schemeId: string;
+  grade: GradeLevel;
+  stream: StreamName;
+  learningArea: string;
+  lessonDate: string;
+  lessonTime: string;
+  objectives: string;
+  activities: string;
+  reflection: string;
+  teacherId: string;
+  teacherName: string;
+}
+
+export type SpecialNeedsStatus = 'Active' | 'Monitoring' | 'Exited';
+
+export interface SpecialNeedsRecord {
+  id: string;
+  studentId: string;
+  category: string;
+  accommodations: string[];
+  extraTimeMinutes: number;
+  iepGoals: string;
+  supportStrategies: string;
+  reviewDate: string;
+  status: SpecialNeedsStatus;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface ExamRoom {
+  id: string;
+  name: string;
+  capacity: number;
+  rowsCount: number;
+  colsCount: number;
+}
+
+export interface ExamSeatingAssignment {
+  id: string;
+  examName: string;
+  roomId: string;
+  roomName: string;
+  studentId: string;
+  studentName: string;
+  admissionNumber: string;
+  seatNumber: number;
+  seatLabel: string;
+  grade: GradeLevel;
+  stream: StreamName;
+}
+
 /** From a parent to the class teacher. Nobody else is sent it. */
 export interface ParentNote {
   id: string;
@@ -784,7 +1089,7 @@ export const ROLE_ROUTES: Record<UserRole, string[]> = {
   Registrar: ['/registration', '/students'],
   Teacher: ['/portal', '/register', '/exams', '/calendar'],
   Bursar: ['/finance'],
-  'Exams officer': ['/exams', '/registration', '/calendar'],
+  'Exams officer': ['/exams', '/students', '/registration', '/calendar'],
   'Transport officer': ['/transport'],
   'Kitchen manager': ['/kitchen'],
   'Sports master': ['/sports'],
@@ -814,7 +1119,25 @@ export const ROLE_HOME: Record<UserRole, string> = {
 /** Everything the server sends. The browser keeps no records of its own. */
 interface ServerRecords {
   feeStructures: FeeStructure[];
+  voteheadPriorities: string[];
+  voteheadCollections: VoteheadCollection[];
+  feePenalties: FeePenalty[];
+  feeLedgerSnapshots: FeeLedgerSnapshot[];
   students: Student[];
+  disciplineRecords: DisciplineRecord[];
+  leadershipRoles: LeadershipRole[];
+  clubs: Club[];
+  clubMemberships: ClubMembership[];
+  competitions: StudentCompetition[];
+  dormitories: Dormitory[];
+  cbcStrands: CbcStrand[];
+  cbcAssessments: CbcAssessment[];
+  learnerPortfolios: LearnerPortfolioEntry[];
+  schemesOfWork: SchemeOfWorkEntry[];
+  lessonPlans: LessonPlanEntry[];
+  specialNeeds: SpecialNeedsRecord[];
+  examRooms: ExamRoom[];
+  examSeatingPlans: ExamSeatingAssignment[];
   streams: StreamConfig[];
   guardians: Guardian[];
   teachers: Teacher[];
@@ -885,7 +1208,7 @@ function toState(data: ServerData, today: string): SchoolState {
           studentName: s.name,
           grade: s.grade,
           term: `${s.term} ${s.year}`,
-          totalKES: Math.max(0, s.termFeeKES + s.transportFeeKES + s.broughtForwardKES),
+          totalKES: Math.max(0, s.termFeeKES + s.transportFeeKES + s.broughtForwardKES + (s.penaltiesKES ?? 0)),
           paidKES: s.feePaidKES,
           dueDate,
           status: s.feeBalanceKES === 0 ? 'Paid' : dueDate < today ? 'Overdue' : 'Partial',
@@ -999,7 +1322,52 @@ export interface SchoolContextValue {
   admitStudent: (payload: AdmitStudentPayload) => Promise<AdmitStudentResult>;
   updateStudentStatus: (admissionNumber: string, status: StudentStatus) => void;
   updateStreamCapacity: (grade: GradeLevel, stream: StreamName, newCapacity: number) => void;
-  updateKemisRecord: (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => void;
+  updateKemisRecord: (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>> & { markSynced?: boolean }) => void;
+  saveStudentHealth: (studentId: string, health: StudentHealthRecord) => Promise<Outcome>;
+  addDisciplineRecord: (studentId: string, payload: Omit<DisciplineRecord, 'id' | 'studentId' | 'createdAt'>) => Promise<Outcome>;
+  updateDisciplineRecord: (id: string, patch: Partial<Pick<DisciplineRecord, 'parentVisible' | 'resolved' | 'actionTaken'>>) => Promise<Outcome>;
+  addLeadershipRole: (studentId: string, payload: Omit<LeadershipRole, 'id' | 'studentId'>) => Promise<Outcome>;
+  endLeadershipRole: (id: string, dateEnded: string) => Promise<Outcome>;
+  addClub: (payload: Omit<Club, 'id' | 'patronTeacherName'>) => Promise<Outcome>;
+  addClubMember: (clubId: string, payload: { studentId: string; role: ClubRole; dateJoined: string }) => Promise<Outcome>;
+  removeClubMember: (clubId: string, studentId: string) => Promise<Outcome>;
+  addCompetition: (studentId: string, payload: Omit<StudentCompetition, 'id' | 'studentId'>) => Promise<Outcome>;
+  addDormitory: (payload: Omit<Dormitory, 'id' | 'occupied'>) => Promise<Outcome>;
+  assignBoarding: (studentId: string, payload: { dormitoryId: string; bedNumber: string; status: 'Active' | 'Checked out' | 'Suspended' }) => Promise<Outcome>;
+  removeBoarding: (studentId: string) => Promise<Outcome>;
+  // CBC Competency Hierarchy, Portfolios, Schemes & Lesson Plans
+  addCbcStrand: (payload: { grade: GradeLevel; learningArea: string; name: string; code?: string }) => Promise<Outcome>;
+  addCbcSubStrand: (payload: { strandId: string; name: string; code?: string }) => Promise<Outcome>;
+  addCbcCompetency: (payload: { subStrandId: string; description: string; code?: string }) => Promise<Outcome>;
+  upsertCbcAssessment: (payload: { studentId: string; competencyId: string; level: CbcPerformanceLevel; evidenceNote?: string }) => Promise<Outcome>;
+  addPortfolioEntry: (payload: { studentId: string; learningArea: string; strandId?: string; title: string; observation: string; evidenceType: PortfolioEvidenceType; evidenceUrl?: string }) => Promise<Outcome>;
+  deletePortfolioEntry: (id: string) => Promise<Outcome>;
+  addSchemeOfWork: (payload: Omit<SchemeOfWorkEntry, 'id' | 'term' | 'year' | 'status' | 'teacherId' | 'teacherName'>) => Promise<Outcome>;
+  importSchemesOfWork: (rows: Omit<SchemeOfWorkEntry, 'id' | 'term' | 'year' | 'status' | 'teacherId' | 'teacherName'>[]) => Promise<Outcome>;
+  updateSchemeStatus: (id: string, status: SchemeStatus) => Promise<Outcome>;
+  deleteSchemeOfWork: (id: string) => Promise<Outcome>;
+  addLessonPlan: (payload: Omit<LessonPlanEntry, 'id' | 'teacherId' | 'teacherName'>) => Promise<Outcome>;
+  deleteLessonPlan: (id: string) => Promise<Outcome>;
+  // Special Needs & IEP Compliance
+  saveSpecialNeeds: (studentId: string, payload: Omit<SpecialNeedsRecord, 'id' | 'studentId' | 'updatedBy' | 'updatedAt'>) => Promise<Outcome>;
+  removeSpecialNeeds: (studentId: string) => Promise<Outcome>;
+  // Operational Utilities: Bulk Import, Exam Seating, Timetable Optimizer
+  bulkImportStudents: (rows: {
+    name: string;
+    gender: 'M' | 'F';
+    grade: GradeLevel;
+    stream: StreamName;
+    admissionNumber?: string;
+    upi?: string;
+    guardianName?: string;
+    guardianPhone?: string;
+    guardianRelationship?: string;
+  }[]) => Promise<Outcome>;
+  addExamRoom: (payload: { name: string; capacity: number; rowsCount: number; colsCount: number }) => Promise<Outcome>;
+  removeExamRoom: (id: string) => Promise<Outcome>;
+  generateExamSeating: (payload: { examName: string; grades: GradeLevel[]; roomIds?: string[] }) => Promise<Outcome>;
+  clearExamSeating: (examName: string) => Promise<Outcome>;
+  optimizeTimetable: (payload?: { grade?: GradeLevel; stream?: StreamName }) => Promise<Outcome>;
   /** Ticked pupils are present, late ones late, and the rest absent. */
   submitClassRegister: (lessonId: string, present: string[], late: string[], note: string) => Promise<Outcome>;
   /** A reason is needed once the day of the register has passed. */
@@ -1007,6 +1375,18 @@ export interface SchoolContextValue {
   // Finance
   setFee: (grade: GradeLevel, fee: Omit<FeeStructure, 'id' | 'grade'> & { applyNow: boolean }) => Promise<Outcome>;
   startTerm: (next: { year: number; term: string }) => Promise<Outcome>;
+  setVoteheadPriorities: (priorities: string[]) => Promise<Outcome>;
+  adjustBroughtForward: (payload: { studentId: string; amountKES: number; mode: 'set' | 'adjust'; reason: string }) => Promise<Outcome>;
+  addPenalty: (payload: { studentId: string; amountKES: number; category: FeePenalty['category']; reason: string }) => Promise<Outcome>;
+  promoteStudents: (payload: {
+    fromGrade: GradeLevel;
+    fromStream?: StreamName;
+    toGrade?: GradeLevel;
+    toStream?: StreamName;
+    graduate?: boolean;
+    updateTermFee?: boolean;
+    studentIds?: string[];
+  }) => Promise<Outcome>;
   matchPayment: (paymentId: string, admissionNumber: string) => void;
   recordPayment: (payment: NewPayment) => Promise<Outcome>;
   addExpense: (expense: Pick<ExpenseRecord, 'title' | 'category' | 'vendor' | 'amountKES'>) => void;
@@ -1070,18 +1450,129 @@ export interface SchoolContextValue {
   readParentNote: (noteId: string) => void;
   // Alerts helper
   getAlerts: () => AlertItem[];
+  // Offline caching & queued mutation sync
+  isOnline: boolean;
+  usingCache: boolean;
+  syncingQueue: boolean;
+  queuedMutations: OfflineMutation[];
+  syncOfflineQueue: () => Promise<void>;
+  discardOfflineMutation: (id: string) => Promise<void>;
+  forceOfflineMutation: (id: string) => Promise<void>;
 }
 
 const SchoolContext = createContext<SchoolContextValue | null>(null);
 
+/** Applies queued offline register and boarding mutations optimistically onto server state. */
+function applyOfflineOverlay(base: SchoolState, mutations: OfflineMutation[]): SchoolState {
+  const active = mutations.filter((m) => m.status === 'pending' || m.status === 'syncing' || m.status === 'conflict');
+  if (active.length === 0) return base;
+
+  let registerSubmissions = [...base.registerSubmissions];
+  let trips = [...base.trips];
+
+  for (const m of active) {
+    if (m.kind === 'register_submit') {
+      const exists = registerSubmissions.some(
+        (r) =>
+          r.date === m.payload.date &&
+          r.period === m.payload.period &&
+          r.grade === m.payload.grade &&
+          r.stream === m.payload.stream,
+      );
+      if (!exists) {
+        const presentSet = new Set(m.payload.present);
+        const lateSet = new Set(m.payload.late);
+        const entries: RegisterEntry[] = base.students
+          .filter((s) => s.grade === m.payload.grade && s.stream === m.payload.stream && s.status === 'Active')
+          .sort((a, b) => a.admissionNumber.localeCompare(b.admissionNumber))
+          .map((s) => ({
+            studentId: s.id,
+            admissionNumber: s.admissionNumber,
+            studentName: s.name,
+            status: lateSet.has(s.id) ? 'Late' : presentSet.has(s.id) ? 'Present' : 'Absent',
+          }));
+        registerSubmissions = [
+          {
+            id: `offline-${m.id}`,
+            date: m.payload.date,
+            lesson: `${m.payload.subject} (${m.payload.period})`,
+            grade: m.payload.grade as GradeLevel,
+            stream: m.payload.stream as StreamName,
+            teacherId: m.payload.teacherId,
+            teacherName: m.payload.teacherName,
+            subject: m.payload.subject,
+            period: m.payload.period,
+            note: m.payload.note,
+            submittedAt: m.createdAt,
+            updatedAt: m.createdAt,
+            syncStatus: 'pending_offline',
+            entries,
+            corrections: [],
+          },
+          ...registerSubmissions,
+        ];
+      }
+    } else if (m.kind === 'register_change') {
+      registerSubmissions = registerSubmissions.map((sub) => {
+        if (sub.id !== m.payload.registerId) return sub;
+        return {
+          ...sub,
+          note: m.payload.note,
+          syncStatus: 'pending_offline',
+          entries: sub.entries.map((e) => ({
+            ...e,
+            status: m.payload.marks[e.studentId] ?? e.status,
+          })),
+        };
+      });
+    } else if (m.kind === 'trip_mark') {
+      trips = trips.map((t) => {
+        if (t.id !== m.payload.tripId) return t;
+        return {
+          ...t,
+          pupils: t.pupils.map((p) => {
+            if (p.studentId !== m.payload.studentId) return p;
+            return {
+              ...p,
+              status: m.payload.status,
+              boardedAt:
+                m.payload.status === 'On bus'
+                  ? (p.boardedAt ?? m.createdAt)
+                  : m.payload.status === 'Dropped off'
+                    ? p.boardedAt
+                    : null,
+              droppedAt: m.payload.status === 'Dropped off' ? m.createdAt : null,
+              pendingSync: true,
+            };
+          }),
+        };
+      });
+    }
+  }
+
+  return { ...base, registerSubmissions, trips };
+}
+
 export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { account } = useAuth();
   const role = account.role;
+  const accountKey = account.username;
 
   const [server, setServer] = useState<ServerData | null>(null);
   const [loadedAt, setLoadedAt] = useState('');
   const readAt = useRef(0);
   const [loadError, setLoadError] = useState('');
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+  const [usingCache, setUsingCache] = useState(false);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const [queuedMutations, setQueuedMutations] = useState<OfflineMutation[]>([]);
+  const syncInFlight = useRef(false);
+
+  const refreshQueue = useCallback(async () => {
+    const items = await listQueuedMutations(accountKey);
+    setQueuedMutations(items);
+    return items;
+  }, [accountKey]);
 
   const latest = useRef(0);
   const reload = useCallback(async () => {
@@ -1092,17 +1583,181 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (turn !== latest.current) return;
       readAt.current = performance.now();
       setServer(data);
+      setUsingCache(false);
       setLoadedAt(new Date().toISOString());
       setLoadError('');
+      setIsOnline(true);
+      void saveCachedSnapshot(accountKey, data);
     } catch (problem) {
+      if (isOfflineError(problem)) {
+        setIsOnline(false);
+        const cached = await loadCachedSnapshot<ServerData>(accountKey);
+        if (cached && turn === latest.current) {
+          readAt.current = performance.now();
+          setServer(cached.data);
+          setUsingCache(true);
+          setLoadedAt(cached.cachedAt);
+          setLoadError('');
+          return;
+        }
+      }
       setLoadError(problem instanceof Error ? problem.message : String(problem));
     }
-  }, []);
+  }, [accountKey]);
+
+  const syncOfflineQueue = useCallback(async () => {
+    if (syncInFlight.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOnline(false);
+      return;
+    }
+    syncInFlight.current = true;
+    setSyncingQueue(true);
+    try {
+      const items = await listQueuedMutations(accountKey);
+      const pending = items.filter((m) => m.status === 'pending');
+      if (pending.length === 0) return;
+
+      let freshServer: ServerData | null = null;
+      for (let i = 0; i < pending.length; i++) {
+        const m = pending[i];
+        await putQueuedMutation({ ...m, status: 'syncing', error: undefined, conflictDetail: undefined });
+        await refreshQueue();
+
+        try {
+          if (m.kind === 'register_submit') {
+            await api('/api/registers', 'POST', {
+              lessonId: m.payload.lessonId,
+              present: m.payload.present,
+              late: m.payload.late,
+              note: m.payload.note,
+            });
+          } else if (m.kind === 'register_change') {
+            let expectedUpdatedAt = m.payload.expectedUpdatedAt;
+            if (freshServer) {
+              const latestReg = freshServer.registerSubmissions.find((r) => r.id === m.payload.registerId);
+              if (latestReg) expectedUpdatedAt = latestReg.updatedAt ?? latestReg.submittedAt ?? expectedUpdatedAt;
+            }
+            await api(`/api/registers/${m.payload.registerId}`, 'PUT', {
+              marks: m.payload.marks,
+              reason: m.payload.reason,
+              note: m.payload.note,
+              expectedUpdatedAt,
+            });
+          } else if (m.kind === 'trip_mark') {
+            let expectedUpdatedAt = m.payload.expectedUpdatedAt;
+            if (freshServer) {
+              const latestPupil = freshServer.trips
+                .find((t) => t.id === m.payload.tripId)
+                ?.pupils.find((p) => p.studentId === m.payload.studentId);
+              if (latestPupil) expectedUpdatedAt = latestPupil.updatedAt ?? expectedUpdatedAt;
+            }
+            await api(`/api/trips/${m.payload.tripId}/pupils/${m.payload.studentId}`, 'PUT', {
+              status: m.payload.status,
+              expectedUpdatedAt,
+            });
+          }
+
+          setIsOnline(true);
+          await removeQueuedMutation(m.id);
+
+          // If another queued mutation targets the same entity, refresh server timestamps first.
+          const hasDependent = pending.slice(i + 1).some((next) => next.entityKey === m.entityKey);
+          freshServer = hasDependent ? await api<ServerData>('/api/school') : null;
+        } catch (err) {
+          if (isOfflineError(err)) {
+            setIsOnline(false);
+            await putQueuedMutation({ ...m, status: 'pending' });
+            break;
+          }
+          const message = err instanceof Error ? err.message : String(err);
+          if (err instanceof ApiError && err.status === 409) {
+            await putQueuedMutation({ ...m, status: 'conflict', conflictDetail: message });
+          } else {
+            await putQueuedMutation({ ...m, status: 'failed', error: message });
+          }
+        }
+      }
+    } finally {
+      await refreshQueue();
+      await reload();
+      syncInFlight.current = false;
+      setSyncingQueue(false);
+    }
+  }, [accountKey, refreshQueue, reload]);
+
+  const discardOfflineMutation = useCallback(
+    async (id: string) => {
+      await removeQueuedMutation(id);
+      await refreshQueue();
+      await reload();
+    },
+    [refreshQueue, reload],
+  );
+
+  const forceOfflineMutation = useCallback(
+    async (id: string) => {
+      const items = await listQueuedMutations(accountKey);
+      const target = items.find((m) => m.id === id);
+      if (!target) return;
+
+      if (target.kind === 'register_change') {
+        await putQueuedMutation({
+          ...target,
+          status: 'pending',
+          error: undefined,
+          conflictDetail: undefined,
+          payload: { ...target.payload, expectedUpdatedAt: null },
+        });
+      } else if (target.kind === 'trip_mark') {
+        await putQueuedMutation({
+          ...target,
+          status: 'pending',
+          error: undefined,
+          conflictDetail: undefined,
+          payload: { ...target.payload, expectedUpdatedAt: null },
+        });
+      } else {
+        await putQueuedMutation({
+          ...target,
+          status: 'pending',
+          error: undefined,
+          conflictDetail: undefined,
+        });
+      }
+      await refreshQueue();
+      await syncOfflineQueue();
+    },
+    [accountKey, refreshQueue, syncOfflineQueue],
+  );
+
+  useEffect(() => {
+    void refreshQueue().then((items) => {
+      if (items.some((m) => m.status === 'pending') && (typeof navigator === 'undefined' || navigator.onLine)) {
+        void syncOfflineQueue();
+      }
+    });
+    const onOnline = () => {
+      setIsOnline(true);
+      void syncOfflineQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    const onFocus = () => {
+      void reload();
+      void syncOfflineQueue();
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refreshQueue, reload, syncOfflineQueue]);
 
   useEffect(() => {
     void reload();
-    window.addEventListener('focus', reload);
-    return () => window.removeEventListener('focus', reload);
   }, [reload]);
 
   /** Sends a change to the server, then reads back what is now true. */
@@ -1127,7 +1782,10 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const today = server?.today ?? getTodayISO();
-  const state = useMemo(() => (server ? toState(server, today) : null), [server, today]);
+  const state = useMemo(() => {
+    if (!server) return null;
+    return applyOfflineOverlay(toState(server, today), queuedMutations);
+  }, [server, today, queuedMutations]);
 
   const activeTeacher = state?.teachers.find((t) => t.id === server?.teacherId);
   const activeTeacherId = activeTeacher?.id ?? '';
@@ -1227,32 +1885,278 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const updateKemisRecord = useCallback(
-    (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>>) => {
+    (admissionNumber: string, patch: Partial<Omit<KemisRecord, 'admissionNumber'>> & { markSynced?: boolean }) => {
       const student = state?.students.find((s) => s.admissionNumber === admissionNumber);
       if (student) changeStudent(admissionNumber, { kemis: { ...student.kemis, ...patch } });
     },
     [state, changeStudent],
   );
 
-  const submitClassRegister = useCallback(
-    (lessonId: string, present: string[], late: string[], note: string) =>
-      send('/api/registers', 'POST', { lessonId, present, late, note }),
+  const saveStudentHealth = useCallback(
+    (studentId: string, health: StudentHealthRecord) => send(`/api/students/${studentId}/health`, 'PUT', health),
     [send],
   );
 
-  const changeRegister = useCallback(
-    (id: string, entries: RegisterEntry[], reason: string, note: string) =>
-      send(`/api/registers/${id}`, 'PUT', {
-        marks: Object.fromEntries(entries.map((e) => [e.studentId, e.status])),
-        reason,
-        note,
-      }),
+  const addDisciplineRecord = useCallback(
+    (studentId: string, payload: Omit<DisciplineRecord, 'id' | 'studentId' | 'createdAt'>) =>
+      send(`/api/students/${studentId}/discipline`, 'POST', payload),
     [send],
+  );
+
+  const updateDisciplineRecord = useCallback(
+    (id: string, patch: Partial<Pick<DisciplineRecord, 'parentVisible' | 'resolved' | 'actionTaken'>>) =>
+      send(`/api/discipline/${id}`, 'PATCH', patch),
+    [send],
+  );
+
+  const addLeadershipRole = useCallback(
+    (studentId: string, payload: Omit<LeadershipRole, 'id' | 'studentId'>) =>
+      send(`/api/students/${studentId}/leadership`, 'POST', payload),
+    [send],
+  );
+
+  const endLeadershipRole = useCallback(
+    (id: string, dateEnded: string) => send(`/api/leadership/${id}`, 'PATCH', { dateEnded }),
+    [send],
+  );
+
+  const addClub = useCallback(
+    (payload: Omit<Club, 'id' | 'patronTeacherName'>) => send('/api/clubs', 'POST', payload),
+    [send],
+  );
+
+  const addClubMember = useCallback(
+    (clubId: string, payload: { studentId: string; role: ClubRole; dateJoined: string }) =>
+      send(`/api/clubs/${clubId}/members`, 'POST', payload),
+    [send],
+  );
+
+  const removeClubMember = useCallback(
+    (clubId: string, studentId: string) => send(`/api/clubs/${clubId}/members/${studentId}`, 'DELETE', {}),
+    [send],
+  );
+
+  const addCompetition = useCallback(
+    (studentId: string, payload: Omit<StudentCompetition, 'id' | 'studentId'>) =>
+      send(`/api/students/${studentId}/competitions`, 'POST', payload),
+    [send],
+  );
+
+  const addDormitory = useCallback(
+    (payload: Omit<Dormitory, 'id' | 'occupied'>) => send('/api/dormitories', 'POST', payload),
+    [send],
+  );
+
+  const assignBoarding = useCallback(
+    (studentId: string, payload: { dormitoryId: string; bedNumber: string; status: 'Active' | 'Checked out' | 'Suspended' }) =>
+      send(`/api/students/${studentId}/boarding`, 'PUT', payload),
+    [send],
+  );
+
+  const removeBoarding = useCallback(
+    (studentId: string) => send(`/api/students/${studentId}/boarding`, 'DELETE', {}),
+    [send],
+  );
+  const addCbcStrand = useCallback<SchoolContextValue['addCbcStrand']>(
+    (payload) => send('/api/cbc/strands', 'POST', payload),
+    [send],
+  );
+  const addCbcSubStrand = useCallback<SchoolContextValue['addCbcSubStrand']>(
+    (payload) => send('/api/cbc/sub-strands', 'POST', payload),
+    [send],
+  );
+  const addCbcCompetency = useCallback<SchoolContextValue['addCbcCompetency']>(
+    (payload) => send('/api/cbc/competencies', 'POST', payload),
+    [send],
+  );
+  const upsertCbcAssessment = useCallback<SchoolContextValue['upsertCbcAssessment']>(
+    (payload) => send('/api/cbc/assessments', 'PUT', payload),
+    [send],
+  );
+  const addPortfolioEntry = useCallback<SchoolContextValue['addPortfolioEntry']>(
+    (payload) => send('/api/portfolios', 'POST', payload),
+    [send],
+  );
+  const deletePortfolioEntry = useCallback(
+    (id: string) => send(`/api/portfolios/${id}`, 'DELETE', {}),
+    [send],
+  );
+  const addSchemeOfWork = useCallback<SchoolContextValue['addSchemeOfWork']>(
+    (payload) => send('/api/schemes', 'POST', payload),
+    [send],
+  );
+  const importSchemesOfWork = useCallback<SchoolContextValue['importSchemesOfWork']>(
+    (rows) => send('/api/schemes/import', 'POST', { rows }),
+    [send],
+  );
+  const updateSchemeStatus = useCallback<SchoolContextValue['updateSchemeStatus']>(
+    (id, status) => send(`/api/schemes/${id}`, 'PATCH', { status }),
+    [send],
+  );
+  const deleteSchemeOfWork = useCallback(
+    (id: string) => send(`/api/schemes/${id}`, 'DELETE', {}),
+    [send],
+  );
+  const addLessonPlan = useCallback<SchoolContextValue['addLessonPlan']>(
+    (payload) => send('/api/lesson-plans', 'POST', payload),
+    [send],
+  );
+  const deleteLessonPlan = useCallback(
+    (id: string) => send(`/api/lesson-plans/${id}`, 'DELETE', {}),
+    [send],
+  );
+  const saveSpecialNeeds = useCallback<SchoolContextValue['saveSpecialNeeds']>(
+    (studentId, payload) => send(`/api/students/${studentId}/special-needs`, 'PUT', payload),
+    [send],
+  );
+  const removeSpecialNeeds = useCallback(
+    (studentId: string) => send(`/api/students/${studentId}/special-needs`, 'DELETE', {}),
+    [send],
+  );
+  const bulkImportStudents = useCallback<SchoolContextValue['bulkImportStudents']>(
+    (rows) => send('/api/students/bulk-import', 'POST', { rows }),
+    [send],
+  );
+  const addExamRoom = useCallback<SchoolContextValue['addExamRoom']>(
+    (payload) => send('/api/exam-rooms', 'POST', payload),
+    [send],
+  );
+  const removeExamRoom = useCallback(
+    (id: string) => send(`/api/exam-rooms/${id}`, 'DELETE', {}),
+    [send],
+  );
+  const generateExamSeating = useCallback<SchoolContextValue['generateExamSeating']>(
+    (payload) => send('/api/exam-seating/generate', 'POST', payload),
+    [send],
+  );
+  const clearExamSeating = useCallback(
+    (examName: string) => send(`/api/exam-seating/${encodeURIComponent(examName)}`, 'DELETE', {}),
+    [send],
+  );
+  const optimizeTimetable = useCallback<SchoolContextValue['optimizeTimetable']>(
+    (payload) => send('/api/timetable/optimize', 'POST', payload ?? {}),
+    [send],
+  );
+
+  const submitClassRegister = useCallback(
+    async (lessonId: string, present: string[], late: string[], note: string): Promise<Outcome> => {
+      try {
+        await api('/api/registers', 'POST', { lessonId, present, late, note });
+        setIsOnline(true);
+        await reload();
+        return { ok: true };
+      } catch (problem) {
+        if (isOfflineError(problem)) {
+          setIsOnline(false);
+          const lesson = state?.timetable.find((l) => l.id === lessonId);
+          if (!lesson) {
+            return { ok: false, error: 'Cannot queue register offline: lesson details not cached.' };
+          }
+          await putQueuedMutation({
+            id: newMutationId(),
+            accountKey,
+            kind: 'register_submit',
+            entityKey: `register-lesson:${lessonId}:${today}`,
+            label: `Submit ${lesson.subject} · Grade ${lesson.grade} ${lesson.stream}`,
+            createdAt: new Date().toISOString(),
+            status: 'pending',
+            payload: {
+              lessonId,
+              date: today,
+              period: lesson.period,
+              subject: lesson.subject,
+              grade: lesson.grade,
+              stream: lesson.stream,
+              teacherId: lesson.teacherId,
+              teacherName: lesson.teacherName,
+              present,
+              late,
+              note,
+            },
+          });
+          await refreshQueue();
+          return { ok: true };
+        }
+        await reload();
+        return { ok: false, error: problem instanceof Error ? problem.message : String(problem) };
+      }
+    },
+    [accountKey, refreshQueue, reload, state?.timetable, today],
+  );
+
+  const changeRegister = useCallback(
+    async (id: string, entries: RegisterEntry[], reason: string, note: string): Promise<Outcome> => {
+      if (id.startsWith('offline-')) {
+        const mutId = id.slice('offline-'.length);
+        const existing = queuedMutations.find((m) => m.id === mutId && m.kind === 'register_submit');
+        if (existing && existing.kind === 'register_submit') {
+          await putQueuedMutation({
+            ...existing,
+            payload: {
+              ...existing.payload,
+              present: entries.filter((e) => e.status === 'Present').map((e) => e.studentId),
+              late: entries.filter((e) => e.status === 'Late').map((e) => e.studentId),
+              note,
+            },
+          });
+          await refreshQueue();
+          return { ok: true };
+        }
+      }
+
+      const marks = Object.fromEntries(entries.map((e) => [e.studentId, e.status]));
+      const existingSub = server?.registerSubmissions.find((r) => r.id === id);
+      const expectedUpdatedAt = existingSub?.updatedAt ?? existingSub?.submittedAt ?? null;
+      try {
+        await api(`/api/registers/${id}`, 'PUT', { marks, reason, note, expectedUpdatedAt });
+        setIsOnline(true);
+        await reload();
+        return { ok: true };
+      } catch (problem) {
+        if (isOfflineError(problem)) {
+          setIsOnline(false);
+          const label = existingSub
+            ? `Update ${existingSub.subject} · Grade ${existingSub.grade} ${existingSub.stream}`
+            : 'Update class register';
+          await putQueuedMutation({
+            id: newMutationId(),
+            accountKey,
+            kind: 'register_change',
+            entityKey: `register:${id}`,
+            label,
+            createdAt: new Date().toISOString(),
+            status: 'pending',
+            payload: { registerId: id, marks, reason, note, expectedUpdatedAt },
+          });
+          await refreshQueue();
+          return { ok: true };
+        }
+        await reload();
+        return { ok: false, error: problem instanceof Error ? problem.message : String(problem) };
+      }
+    },
+    [accountKey, queuedMutations, refreshQueue, reload, server?.registerSubmissions],
   );
 
   // Finance
   const setFee = useCallback<SchoolContextValue['setFee']>((grade, fee) => send(`/api/fees/${grade}`, 'PUT', fee), [send]);
   const startTerm = useCallback<SchoolContextValue['startTerm']>((next) => send('/api/term', 'POST', next), [send]);
+  const setVoteheadPriorities = useCallback<SchoolContextValue['setVoteheadPriorities']>(
+    (priorities) => send('/api/votehead-priorities', 'PUT', { priorities }),
+    [send],
+  );
+  const adjustBroughtForward = useCallback<SchoolContextValue['adjustBroughtForward']>(
+    (payload) => send('/api/fees/brought-forward', 'POST', payload),
+    [send],
+  );
+  const addPenalty = useCallback<SchoolContextValue['addPenalty']>(
+    (payload) => send('/api/penalties', 'POST', payload),
+    [send],
+  );
+  const promoteStudents = useCallback<SchoolContextValue['promoteStudents']>(
+    (payload) => send('/api/students/promote', 'POST', payload),
+    [send],
+  );
   const matchPayment = useCallback(
     (paymentId: string, admissionNumber: string) =>
       sendOrWarn(`/api/payments/${paymentId}`, 'PATCH', { admissionNumber }),
@@ -1306,9 +2210,36 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [send],
   );
   const markRide = useCallback(
-    (tripId: string, studentId: string, status: RideStatus) =>
-      sendOrWarn(`/api/trips/${tripId}/pupils/${studentId}`, 'PUT', { status }),
-    [sendOrWarn],
+    (tripId: string, studentId: string, status: RideStatus) => {
+      const trip = server?.trips.find((t) => t.id === tripId);
+      const pupil = trip?.pupils.find((p) => p.studentId === studentId);
+      const expectedUpdatedAt = pupil?.updatedAt ?? null;
+      void api(`/api/trips/${tripId}/pupils/${studentId}`, 'PUT', { status, expectedUpdatedAt })
+        .then(() => {
+          setIsOnline(true);
+          return reload();
+        })
+        .catch(async (problem) => {
+          if (isOfflineError(problem)) {
+            setIsOnline(false);
+            await putQueuedMutation({
+              id: newMutationId(),
+              accountKey,
+              kind: 'trip_mark',
+              entityKey: `trip-pupil:${tripId}:${studentId}`,
+              label: `Mark ${pupil?.studentName ?? 'pupil'}: ${status}`,
+              createdAt: new Date().toISOString(),
+              status: 'pending',
+              payload: { tripId, studentId, status, expectedUpdatedAt },
+            });
+            await refreshQueue();
+            return;
+          }
+          window.alert(problem instanceof Error ? problem.message : String(problem));
+          await reload();
+        });
+    },
+    [accountKey, refreshQueue, reload, server?.trips],
   );
   const endTrip = useCallback(
     (tripId: string, note: string) => send(`/api/trips/${tripId}/end`, 'POST', { note }),
@@ -1602,12 +2533,48 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         updateStudentStatus,
         updateStreamCapacity,
         updateKemisRecord,
+        saveStudentHealth,
+        addDisciplineRecord,
+        updateDisciplineRecord,
+        addLeadershipRole,
+        endLeadershipRole,
+        addClub,
+        addClubMember,
+        removeClubMember,
+        addCompetition,
+        addDormitory,
+        assignBoarding,
+        removeBoarding,
+        addCbcStrand,
+        addCbcSubStrand,
+        addCbcCompetency,
+        upsertCbcAssessment,
+        addPortfolioEntry,
+        deletePortfolioEntry,
+        addSchemeOfWork,
+        importSchemesOfWork,
+        updateSchemeStatus,
+        deleteSchemeOfWork,
+        addLessonPlan,
+        deleteLessonPlan,
+        saveSpecialNeeds,
+        removeSpecialNeeds,
+        bulkImportStudents,
+        addExamRoom,
+        removeExamRoom,
+        generateExamSeating,
+        clearExamSeating,
+        optimizeTimetable,
         submitClassRegister,
         changeRegister,
         term: server?.term ?? '',
         year: server?.year ?? 0,
         setFee,
         startTerm,
+        setVoteheadPriorities,
+        adjustBroughtForward,
+        addPenalty,
+        promoteStudents,
         matchPayment,
         recordPayment,
         addExpense,
@@ -1648,6 +2615,13 @@ export const SchoolProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         sendParentNote,
         readParentNote,
         getAlerts,
+        isOnline,
+        usingCache,
+        syncingQueue,
+        queuedMutations,
+        syncOfflineQueue,
+        discardOfflineMutation,
+        forceOfflineMutation,
       },
     },
     children,

@@ -86,9 +86,29 @@ Bus progress comes from the Transport officer, who starts a trip under **Transpo
 
 ## What Is Not Connected Yet
 
-1. **Where records are kept**: Everything is in PostgreSQL. The browser keeps only the sign-in cookie. There is no offline mode.
+1. **Offline storage**: PostgreSQL remains the source of truth. The browser caches the latest school snapshot and queues supported register, transport, and conflict-resolution mutations in IndexedDB. IndexedDB is not a complete offline copy of all records or file uploads.
 2. **Access to records**: The server decides who sees and changes every record.
 3. **Payments**: M-Pesa is not connected. The Bursar or an Admin records each payment received, with its receipt number, under **Finance**.
 4. **SMS**: No provider is connected. Messages are written to a log as `Not sent`.
 5. **KEMIS Portal**: UPI records and verification notes are stored without connecting to the Ministry of Education KEMIS/NEMIS API.
 6. **Starting data**: The app starts with no records, only the class streams, the term and the fee amounts, which are in the database. An Admin changes fees and starts the next term under **Finance → Fees & Term**. Teachers, guardians, buses, stock, books and other records are added with the buttons at the top of each screen.
+
+## Implemented Feature Areas
+
+- **CBC and assessment**: CBC learning-area hierarchy, strands, sub-strands, competencies, portfolio evidence, schemes of work, lesson plans, competency assessments, and exam-seating planning.
+- **Special educational needs**: Student special-needs profiles, accommodations, IEP goals, and exam-time/accommodation badges.
+- **Student records**: Health records, discipline records, leadership roles, clubs, competitions, KEMIS verification fields, and boarding/dormitory assignments.
+- **Finance**: Votehead priorities and allocations, brought-forward balances and credits, class promotion/rollover, reasoned penalties, printable fee statements, and term-closing newsletters.
+- **Offline support**: IndexedDB snapshot caching and a queued-mutation sync path for class registers and transport boarding marks, with server-timestamp conflict detection.
+- **Bulk operations**: Bulk student CSV import, bulk class promotion/graduation, and timetable/open-slot scheduling.
+
+## Verification Status
+
+- The Rust backend suite is passing: 55 tests pass (`3` unit, `7` API, `13` auth, and `32` school tests).
+- The frontend production build and TypeScript typecheck pass in the Podman web image.
+- Frontend and backend changes are migration-backed; PostgreSQL migrations `0017` through `0020` cover offline timestamps, finance, student enrichment, CBC/IEP, and seating utilities.
+
+## Known Bugs and Verification Notes
+
+1. **Rust compiler warnings remain**: `seating.rs` uses a `grade`/`stream` pair in a loop that is no longer consumed, `write.rs` calculates `row_num` without using it, and `seating.rs` declares a `Room.name` field that is not read. These warnings do not currently fail the test suite.
+2. **Offline mutations are limited**: The queue synchronizes class-register and transport boarding changes; it is not an all-features-offline implementation, and queued mutations do not include an offline copy of every API action or uploaded evidence.

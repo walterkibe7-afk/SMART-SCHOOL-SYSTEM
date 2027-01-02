@@ -22,6 +22,9 @@ import {
   UserCog,
   UserRound,
   LogOut,
+  WifiOff,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ROLE_HOME,
@@ -29,7 +32,7 @@ import {
   useSchool,
 } from '../../data/schoolData';
 import { PasswordForm, useAuth } from '../../auth';
-import { Modal } from '../ui';
+import { Button, Modal } from '../ui';
 
 interface NavItem {
   path: string;
@@ -59,11 +62,26 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { role, userName, term, year } = useSchool();
+  const {
+    role,
+    userName,
+    term,
+    year,
+    isOnline,
+    usingCache,
+    syncingQueue,
+    queuedMutations,
+    syncOfflineQueue,
+    discardOfflineMutation,
+    forceOfflineMutation,
+  } = useSchool();
   const { signOut } = useAuth();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const pendingCount = queuedMutations.filter((m) => m.status === 'pending' || m.status === 'syncing').length;
+  const conflictsAndErrors = queuedMutations.filter((m) => m.status === 'conflict' || m.status === 'failed');
 
   const visibleNav = NAV_ITEMS.filter((item) => ROLE_ROUTES[role].includes(item.path));
 
@@ -210,7 +228,60 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             role !== 'Parent' && mobileBottomItems.length > 1 ? 'pb-24 lg:pb-8' : 'pb-10'
           }`}
         >
-          <div className="max-w-6xl mx-auto">{children}</div>
+          <div className="max-w-6xl mx-auto">
+            {(!isOnline || usingCache || pendingCount > 0) && (
+              <div
+                role="status"
+                className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-900"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <WifiOff className="w-4 h-4 shrink-0 text-amber-700" />
+                  <p className="font-medium">
+                    {!isOnline || usingCache
+                      ? 'Offline mode — showing cached school records. Class registers and bus boarding marks will queue and sync when reconnected.'
+                      : `${pendingCount} offline ${pendingCount === 1 ? 'change' : 'changes'} waiting to sync.`}
+                  </p>
+                </div>
+                {pendingCount > 0 && isOnline && (
+                  <Button size="sm" variant="secondary" disabled={syncingQueue} onClick={() => void syncOfflineQueue()}>
+                    <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${syncingQueue ? 'animate-spin' : ''}`} />
+                    {syncingQueue ? 'Syncing…' : 'Sync now'}
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {conflictsAndErrors.length > 0 && (
+              <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 space-y-3 text-sm">
+                <div className="flex items-center gap-2 font-semibold text-red-900">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-red-700" />
+                  <span>Offline sync {conflictsAndErrors.some((m) => m.status === 'conflict') ? 'conflict' : 'error'}</span>
+                </div>
+                <ul className="space-y-2">
+                  {conflictsAndErrors.map((m) => (
+                    <li key={m.id} className="bg-white border border-red-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#0C1C33]">{m.label}</p>
+                        <p className="text-[13px] text-red-700 mt-0.5">{m.conflictDetail ?? m.error}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" variant="secondary" onClick={() => void discardOfflineMutation(m.id)}>
+                          Keep server version
+                        </Button>
+                        {(m.kind === 'register_change' || m.kind === 'trip_mark' || m.status === 'failed') && (
+                          <Button size="sm" onClick={() => void forceOfflineMutation(m.id)}>
+                            {m.status === 'conflict' ? 'Overwrite with my marks' : 'Retry'}
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {children}
+          </div>
         </main>
       </div>
 

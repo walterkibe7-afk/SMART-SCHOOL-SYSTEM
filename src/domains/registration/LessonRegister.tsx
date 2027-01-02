@@ -52,7 +52,9 @@ export const LessonRegister: React.FC = () => {
               </p>
               {saved ? (
                 <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2">
-                  <StatusLabel severity="green">Register taken</StatusLabel>
+                  <StatusLabel severity={saved.syncStatus === 'pending_offline' ? 'amber' : 'green'}>
+                    {saved.syncStatus === 'pending_offline' ? 'Pending sync' : 'Register taken'}
+                  </StatusLabel>
                   {open && (role === 'Admin' || saved.teacherId === activeTeacherId) && (
                     <Button size="sm" variant="secondary" onClick={go}>Edit</Button>
                   )}

@@ -98,11 +98,19 @@ export const PaperSheet: React.FC<{ exam: ExamEvent; system?: GradingSystem }> =
             {pupils.map((p) => {
               const score = scores.get(p.id) ?? null;
               const away = absent.has(p.id);
+              const sn = state.specialNeeds.find((x) => x.studentId === p.id && x.status === 'Active');
               return (
                 <tr key={p.id}>
                   <td className="py-3 px-4">
                     <span className="block font-medium text-[#0C1C33]">{p.name}</span>
                     <span className="block font-mono text-[12px] text-slate-500">{p.admissionNumber}</span>
+                    {sn && (
+                      <span className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-medium">
+                        IEP: {sn.category}
+                        {sn.extraTimeMinutes > 0 ? ` · +${sn.extraTimeMinutes}m` : ''}
+                        {sn.accommodations.length > 0 ? ` (${sn.accommodations.join(', ')})` : ''}
+                      </span>
+                    )}
                   </td>
                   <td className="py-2.5 px-4">
                     <input

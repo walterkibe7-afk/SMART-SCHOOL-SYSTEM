@@ -14,6 +14,8 @@ import { Button, PageHeader, StatusLabel, inputClass } from '../../components/ui
 import { MARK_FILL } from '../teachers/schoolDay';
 import { CalendarList, comingUp } from '../calendar/CalendarList';
 import { ReportCard } from '../exams/ReportCard';
+import { FeeStatementModal } from '../finance/FeeStatementModal';
+import { TermNewsletterModal } from '../finance/TermNewsletterModal';
 import { TransportRequest } from './TransportRequest';
 import { BusPosition, useBusPositions } from '../../data/busPositions';
 import { LiveBus } from '../../components/ui/MapPin';
@@ -128,6 +130,8 @@ export const ParentPortal: React.FC = () => {
   // An Admin picks whose portal to preview; a parent only ever gets their own.
   const [previewId, setPreviewId] = useState('');
   const [selectedId, setSelectedId] = useState('');
+  const [statementOpen, setStatementOpen] = useState(false);
+  const [newsletterOpen, setNewsletterOpen] = useState(false);
 
   // Keeps the bus and the registers current while the page is open.
   useEffect(() => {
@@ -279,11 +283,16 @@ export const ParentPortal: React.FC = () => {
       <Section title={t.fees}>
         <dl className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {[
-            ...(child.broughtForwardKES ? [[t.forward, child.broughtForwardKES, 'text-[#0C1C33]'] as const] : []),
+            ...(child.broughtForwardKES ? [[t.forward, child.broughtForwardKES, child.broughtForwardKES < 0 ? 'text-[#15803D]' : 'text-[#0C1C33]'] as const] : []),
             [t.termFee, child.termFeeKES, 'text-[#0C1C33]'],
             ...(child.transportFeeKES ? [[t.busFee, child.transportFeeKES, 'text-[#0C1C33]'] as const] : []),
+            ...((child.penaltiesKES ?? 0) > 0 ? [['Penalties', child.penaltiesKES, 'text-[#B45309]'] as const] : []),
             [t.paid, child.feePaidKES, 'text-[#15803D]'],
-            [t.balance, child.feeBalanceKES, child.feeBalanceKES > 0 ? 'text-[#B45309]' : 'text-[#15803D]'],
+            [
+              (child.creditKES ?? 0) > 0 ? 'Credit C/F' : t.balance,
+              (child.creditKES ?? 0) > 0 ? child.creditKES : child.feeBalanceKES,
+              (child.creditKES ?? 0) > 0 || child.feeBalanceKES === 0 ? 'text-[#15803D]' : 'text-[#B45309]',
+            ],
           ].map(([label, amount, colour]) => (
             <div key={label} className="p-3 bg-[#F6F7F9] rounded-lg">
               <dt className="text-[12px] text-slate-500">{label}</dt>
@@ -291,7 +300,13 @@ export const ParentPortal: React.FC = () => {
             </div>
           ))}
         </dl>
-        <p className="text-sm text-slate-600">{child.feeBalanceKES > 0 ? t.howToPay : t.cleared}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-slate-600">{child.feeBalanceKES > 0 ? t.howToPay : t.cleared}</p>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="secondary" onClick={() => setStatementOpen(true)}>Print Fee Statement</Button>
+            <Button size="sm" variant="secondary" onClick={() => setNewsletterOpen(true)}>Term Closing Newsletter</Button>
+          </div>
+        </div>
         {receipts.length > 0 && <h3 className="pt-2 text-[13px] font-semibold text-slate-600">{t.receipts}</h3>}
         <ul className="divide-y divide-slate-100">
           {receipts.map((r) => (
@@ -349,6 +364,8 @@ export const ParentPortal: React.FC = () => {
           </ul>
         </Section>
       )}
+      <FeeStatementModal student={statementOpen ? child : null} onClose={() => setStatementOpen(false)} />
+      <TermNewsletterModal student={newsletterOpen ? child : null} onClose={() => setNewsletterOpen(false)} />
     </div>
   );
 };

@@ -1,6 +1,6 @@
 //! Lesson registers. A register is taken from a timetable lesson, while it is being taught.
 
-use super::{allow, optional, own_records, record, refused, required, strings, time_of_day, today};
+use super::{allow, expected_timestamp, optional, own_records, record, refused, required, strings, time_of_day, today};
 use crate::{
     auth::User,
     error::{reject, Result},
@@ -113,16 +113,28 @@ pub async fn change(
     Json(body): Json<Value>,
 ) -> Result<StatusCode> {
     allow(&user, &TAKERS)?;
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT date::text, coalesce(teacher_id::text, ''), period FROM registers WHERE id::text = $1")
-            .bind(&id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((date, teacher_id, period)) = row else {
+    let expected = expected_timestamp(&body)?;
+    let reason = optional(&body, "reason", 500)?;
+    let mut tx = state.db.begin().await?;
+    let row: Option<(String, String, String, bool)> = sqlx::query_as(
+        "SELECT date::text, coalesce(teacher_id::text, ''), period,
+             CASE WHEN $2::text IS NULL THEN false ELSE updated_at > $2::timestamptz END
+         FROM registers WHERE id::text = $1 FOR UPDATE",
+    )
+    .bind(&id)
+    .bind(&expected)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((date, teacher_id, period, stale)) = row else {
         return reject(StatusCode::NOT_FOUND, "Register not found.");
     };
+    if stale {
+        return reject(
+            StatusCode::CONFLICT,
+            "This register was updated on the server after your offline copy was cached. Refresh to review the latest marks.",
+        );
+    }
     let same_day = date == today(&state).to_string();
-    let reason = optional(&body, "reason", 500)?;
     if user.role == "Teacher" {
         if !own_records(&state.db, "teachers", &user).await?.contains(&teacher_id) {
             return reject(StatusCode::FORBIDDEN, "This is not your register.");
@@ -135,7 +147,6 @@ pub async fn change(
         return reject(StatusCode::BAD_REQUEST, "A correction reason is required.");
     }
 
-    let mut tx = state.db.begin().await?;
     let mut changed = 0;
     for (student, mark) in body["marks"].as_object().into_iter().flatten() {
         let Some(mark) = mark.as_str().filter(|m| ["Present", "Absent", "Late"].contains(m)) else {
@@ -153,9 +164,14 @@ pub async fn change(
         .rows_affected();
     }
     if body.get("note").is_some() {
-        sqlx::query("UPDATE registers SET note = $2 WHERE id::text = $1")
+        sqlx::query("UPDATE registers SET note = $2, updated_at = now() WHERE id::text = $1")
             .bind(&id)
             .bind(optional(&body, "note", 500)?)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE registers SET updated_at = now() WHERE id::text = $1")
+            .bind(&id)
             .execute(&mut *tx)
             .await?;
     }

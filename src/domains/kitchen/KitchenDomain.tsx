@@ -25,6 +25,7 @@ export const KitchenDomain: React.FC = () => {
 
   const lowStock = state.kitchenStock.filter((k) => k.quantity <= k.reorderLevel);
   const latestMeal = state.mealCounts[0];
+  const lunchVotehead = state.voteheadCollections?.find((v) => v.votehead === 'Lunch/Kitchen');
 
   const handleLogMeal = () => {
     logMealCount(Number(planned) || 0, Number(served) || 0, Number(staff) || 0, note.trim() || 'Normal service.');
@@ -96,10 +97,16 @@ export const KitchenDomain: React.FC = () => {
         }
       />
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard label="Meals served today" value={`${latestMeal?.servedCount ?? 0}/${latestMeal?.plannedCount ?? 0}`} sublabel={`${latestMeal?.staffCount ?? 0} staff meals`} />
         <StatCard label="Low stock alerts" value={String(lowStock.length)} severity={lowStock.length > 0 ? 'amber' : 'green'} />
         <StatCard label="Suppliers" value={String(state.suppliers.length)} sublabel="Active accounts" />
+        <StatCard
+          label="Lunch fees collected"
+          value={formatKES(lunchVotehead?.collectedKES ?? 0)}
+          sublabel={lunchVotehead ? `Charged ${formatKES(lunchVotehead.chargedKES)} · Bal ${formatKES(lunchVotehead.outstandingKES)}` : 'No lunch billing data'}
+          severity={lunchVotehead && lunchVotehead.outstandingKES > 0 ? 'amber' : 'green'}
+        />
       </div>
 
       <SegmentedTabs

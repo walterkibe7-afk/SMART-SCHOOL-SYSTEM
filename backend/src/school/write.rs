@@ -67,7 +67,7 @@ pub async fn admit(State(state): State<AppState>, Extension(user): Extension<Use
         "INSERT INTO students (admission_number, name, gender, grade, stream, year, term, date_admitted, term_fee)
          VALUES ('MR-' || $1 || '-' || lpad(nextval('admission_numbers')::text, 3, '0'),
                  $2, $3, $4, $5, $1, $6, $7::date,
-                 (SELECT tuition + meals + activity + books FROM term_fees WHERE grade = $4))
+                 (SELECT tuition + meals + activity + books + exam + development FROM term_fees WHERE grade = $4))
          RETURNING id::text, admission_number",
     )
     .bind(year)
@@ -109,7 +109,7 @@ pub async fn update_student(
     let mut changes = Vec::new();
 
     if body.get("status").is_some() {
-        let status = one_of(&body, "status", &["Active", "Transferred out", "Withdrawn"])?;
+        let status = one_of(&body, "status", &["Active", "Transferred out", "Withdrawn", "Graduated"])?;
         sqlx::query("UPDATE students SET status = $2 WHERE id::text = $1")
             .bind(&id)
             .bind(&status)
@@ -178,6 +178,30 @@ pub async fn update_student(
         .bind(optional(kemis, "note", 500)?)
         .execute(&mut *tx)
         .await?;
+
+        let birth_cert = optional(kemis, "birthCertificateNumber", 50)?;
+        let verification_status = if kemis.get("verificationStatus").and_then(Value::as_str).is_some_and(|v| !v.is_empty()) {
+            one_of(kemis, "verificationStatus", &["pending", "verified", "rejected"])?
+        } else {
+            "pending".to_owned()
+        };
+        let mark_synced = kemis["markSynced"].as_bool().unwrap_or(false);
+        sqlx::query(
+            "INSERT INTO student_government_records (student_id, birth_certificate_number, verification_status, last_synced_at, updated_at)
+             VALUES ($1::uuid, $2, $3, CASE WHEN $4 THEN now() ELSE NULL END, now())
+             ON CONFLICT (student_id) DO UPDATE SET
+                birth_certificate_number = EXCLUDED.birth_certificate_number,
+                verification_status = EXCLUDED.verification_status,
+                last_synced_at = CASE WHEN $4 THEN now() ELSE student_government_records.last_synced_at END,
+                updated_at = now()",
+        )
+        .bind(&id)
+        .bind(&birth_cert)
+        .bind(&verification_status)
+        .bind(mark_synced)
+        .execute(&mut *tx)
+        .await?;
+
         changes.push(format!("KEMIS {status}"));
     }
     tx.commit().await?;
@@ -513,4 +537,352 @@ pub async fn decide_leave(
     record(&state, &user, "Teachers", &format!("Leave {status}"), &id).await?;
     exams::cover_leave(&state, &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bulk class promotion at year-end (e.g. Grade 1 Blue -> Grade 2 Blue, Grade 6 -> Graduated/Alumni)
+/// while preserving historical fee ledgers and balances.
+pub async fn promote(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>)> {
+    allow(&user, &OFFICE)?;
+    let Some(from_grade) = body["fromGrade"].as_i64().filter(|g| (1..=6).contains(g)).map(|g| g as i32) else {
+        return reject(StatusCode::BAD_REQUEST, "Choose a grade from 1 to 6.");
+    };
+    let from_stream = body["fromStream"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(s) = from_stream {
+        if !matches!(s, "Blue" | "Yellow") {
+            return reject(StatusCode::BAD_REQUEST, "Stream must be Blue or Yellow.");
+        }
+    }
+    let graduate = body["graduate"] == true || from_grade == 6;
+    let student_ids = strings(&body["studentIds"]);
+
+    let mut tx = state.db.begin().await?;
+    let affected = if graduate {
+        let count: i64 = if student_ids.is_empty() {
+            sqlx::query_scalar(
+                "WITH moved AS (
+                    UPDATE students SET status = 'Graduated'
+                    WHERE status = 'Active' AND grade = $1 AND ($2::text IS NULL OR stream = $2)
+                    RETURNING id
+                ) SELECT count(*) FROM moved",
+            )
+            .bind(from_grade)
+            .bind(from_stream)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_scalar(
+                "WITH moved AS (
+                    UPDATE students SET status = 'Graduated'
+                    WHERE status = 'Active' AND grade = $1 AND ($2::text IS NULL OR stream = $2) AND id::text = ANY($3)
+                    RETURNING id
+                ) SELECT count(*) FROM moved",
+            )
+            .bind(from_grade)
+            .bind(from_stream)
+            .bind(&student_ids)
+            .fetch_one(&mut *tx)
+            .await?
+        };
+        tx.commit().await?;
+        let detail = format!("Grade {from_grade}{} -> Graduated ({count} pupils)", from_stream.map(|s| format!(" {s}")).unwrap_or_default());
+        record(&state, &user, "Registration", "Bulk Class Promotion", &detail).await?;
+        return Ok((StatusCode::OK, Json(json!({ "promoted": count, "graduated": true }))));
+    } else {
+        let to_grade = body["toGrade"].as_i64().unwrap_or(i64::from(from_grade + 1));
+        if !(2..=6).contains(&to_grade) {
+            return reject(StatusCode::BAD_REQUEST, "Target grade must be between 2 and 6.");
+        }
+        let to_grade = to_grade as i32;
+        let to_stream = body["toStream"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        if let Some(s) = to_stream {
+            if !matches!(s, "Blue" | "Yellow") {
+                return reject(StatusCode::BAD_REQUEST, "Target stream must be Blue or Yellow.");
+            }
+        }
+        let update_fee = body["updateTermFee"] == true;
+        let count: i64 = if student_ids.is_empty() {
+            sqlx::query_scalar(
+                "WITH moved AS (
+                    UPDATE students s SET
+                        grade = $2,
+                        stream = coalesce($3, s.stream),
+                        term_fee = CASE WHEN $5 THEN (SELECT tuition + meals + activity + books + exam + development FROM term_fees WHERE grade = $2) ELSE s.term_fee END
+                    WHERE s.status = 'Active' AND s.grade = $1 AND ($4::text IS NULL OR s.stream = $4)
+                    RETURNING s.id
+                ) SELECT count(*) FROM moved",
+            )
+            .bind(from_grade)
+            .bind(to_grade)
+            .bind(to_stream)
+            .bind(from_stream)
+            .bind(update_fee)
+            .fetch_one(&mut *tx)
+            .await?
+        } else {
+            sqlx::query_scalar(
+                "WITH moved AS (
+                    UPDATE students s SET
+                        grade = $2,
+                        stream = coalesce($3, s.stream),
+                        term_fee = CASE WHEN $6 THEN (SELECT tuition + meals + activity + books + exam + development FROM term_fees WHERE grade = $2) ELSE s.term_fee END
+                    WHERE s.status = 'Active' AND s.grade = $1 AND ($4::text IS NULL OR s.stream = $4) AND s.id::text = ANY($5)
+                    RETURNING s.id
+                ) SELECT count(*) FROM moved",
+            )
+            .bind(from_grade)
+            .bind(to_grade)
+            .bind(to_stream)
+            .bind(from_stream)
+            .bind(&student_ids)
+            .bind(update_fee)
+            .fetch_one(&mut *tx)
+            .await?
+        };
+        tx.commit().await?;
+        let detail = format!(
+            "Grade {from_grade}{} -> Grade {to_grade}{} ({count} pupils)",
+            from_stream.map(|s| format!(" {s}")).unwrap_or_default(),
+            to_stream.map(|s| format!(" {s}")).unwrap_or_default()
+        );
+        record(&state, &user, "Registration", "Bulk Class Promotion", &detail).await?;
+        count
+    };
+    Ok((StatusCode::OK, Json(json!({ "promoted": affected, "graduated": false }))))
+}
+
+/// Bulk CSV/XLSX student import. Creates students (and optionally links/creates guardians)
+/// in a single transaction, validating grades (1..6), streams (Blue/Yellow), and gender (M/F).
+pub async fn bulk_import_students(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Created {
+    allow(&user, &OFFICE)?;
+    let Some(rows) = body["rows"].as_array() else {
+        return reject(StatusCode::BAD_REQUEST, "Provide an array of student rows.");
+    };
+    if rows.is_empty() || rows.len() > 500 {
+        return reject(StatusCode::BAD_REQUEST, "Import between 1 and 500 students at a time.");
+    }
+
+    let mut tx = state.db.begin().await?;
+    let (year, term) = fees::current(&mut *tx).await?;
+    let today_str = today(&state).to_string();
+    let mut imported = 0usize;
+    let mut created_ids: Vec<Value> = Vec::new();
+
+    for (idx, row) in rows.iter().enumerate() {
+        let row_num = idx + 1;
+        let name = row["name"].as_str().map(str::trim).unwrap_or("");
+        if name.is_empty() || name.len() > 100 {
+            return reject(StatusCode::BAD_REQUEST, "Each row needs a valid student name.");
+        }
+        let gender = match row["gender"].as_str().map(str::trim).unwrap_or("").to_uppercase().as_str() {
+            "M" | "MALE" => "M",
+            "F" | "FEMALE" => "F",
+            _ => return reject(StatusCode::BAD_REQUEST, "Each row needs gender M or F."),
+        };
+        let Some(grade) = row["grade"].as_i64().filter(|g| (1..=6).contains(g)).map(|g| g as i32) else {
+            return reject(StatusCode::BAD_REQUEST, "Each row needs a grade between 1 and 6.");
+        };
+        let stream_raw = row["stream"].as_str().map(str::trim).unwrap_or("Blue");
+        let stream = if stream_raw.eq_ignore_ascii_case("yellow") {
+            "Yellow"
+        } else if stream_raw.eq_ignore_ascii_case("blue") || stream_raw.is_empty() {
+            "Blue"
+        } else {
+            return reject(StatusCode::BAD_REQUEST, "Each row stream must be Blue or Yellow.");
+        };
+
+        let custom_adm = row["admissionNumber"].as_str().map(str::trim).unwrap_or("");
+        let upi = row["upi"].as_str().map(str::trim).unwrap_or("");
+        let kemis_status = if upi.is_empty() { "Not registered" } else { "Registered" };
+
+        let (id, admission): (String, String) = if custom_adm.is_empty() {
+            sqlx::query_as(
+                "INSERT INTO students (admission_number, name, gender, grade, stream, year, term, date_admitted, term_fee, kemis_upi, kemis_status)
+                 VALUES ('MR-' || $1 || '-' || lpad(nextval('admission_numbers')::text, 3, '0'),
+                         $2, $3, $4, $5, $1, $6, $7::date,
+                         (SELECT tuition + meals + activity + books + exam + development FROM term_fees WHERE grade = $4),
+                         $8, $9)
+                 RETURNING id::text, admission_number",
+            )
+            .bind(year)
+            .bind(name)
+            .bind(gender)
+            .bind(grade)
+            .bind(stream)
+            .bind(&term)
+            .bind(&today_str)
+            .bind(upi)
+            .bind(kemis_status)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| refused(e, "Could not insert student row."))?
+        } else {
+            sqlx::query_as(
+                "INSERT INTO students (admission_number, name, gender, grade, stream, year, term, date_admitted, term_fee, kemis_upi, kemis_status)
+                 VALUES ($10, $2, $3, $4, $5, $1, $6, $7::date,
+                         (SELECT tuition + meals + activity + books + exam + development FROM term_fees WHERE grade = $4),
+                         $8, $9)
+                 RETURNING id::text, admission_number",
+            )
+            .bind(year)
+            .bind(name)
+            .bind(gender)
+            .bind(grade)
+            .bind(stream)
+            .bind(&term)
+            .bind(&today_str)
+            .bind(upi)
+            .bind(kemis_status)
+            .bind(custom_adm)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| refused(e, "A student with that admission number already exists."))?
+        };
+
+        // Optionally link or create guardian when guardianName + guardianPhone are provided
+        let g_name = row["guardianName"].as_str().map(str::trim).unwrap_or("");
+        let g_phone = row["guardianPhone"].as_str().map(str::trim).unwrap_or("");
+        let g_rel = match row["guardianRelationship"].as_str().map(str::trim).unwrap_or("Guardian") {
+            "Mother" | "Father" | "Guardian" => row["guardianRelationship"].as_str().unwrap_or("Guardian"),
+            _ => "Guardian",
+        };
+        if !g_name.is_empty() && !g_phone.is_empty() {
+            let existing_g: Option<(String,)> =
+                sqlx::query_as("SELECT id::text FROM guardians WHERE phone = $1 LIMIT 1")
+                    .bind(g_phone)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let gid = match existing_g {
+                Some((gid,)) => gid,
+                None => {
+                    let (gid,): (String,) = sqlx::query_as(
+                        "INSERT INTO guardians (name, relationship, phone) VALUES ($1, $2, $3) RETURNING id::text",
+                    )
+                    .bind(g_name)
+                    .bind(g_rel)
+                    .bind(g_phone)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                    gid
+                }
+            };
+            sqlx::query("INSERT INTO student_guardians (student_id, guardian_id) VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING")
+                .bind(&id)
+                .bind(&gid)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        created_ids.push(json!({ "id": id, "admissionNumber": admission, "name": name }));
+        imported += 1;
+    }
+
+    tx.commit().await?;
+    record(&state, &user, "Registration", "Bulk Student Import", &format!("{imported} students imported")).await?;
+    created(json!({ "imported": imported, "students": created_ids }))
+}
+
+/// Automatically schedules unassigned subject lessons for a class without teacher or class clashes.
+pub async fn optimize_timetable(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Created {
+    allow(&user, &["Admin"])?;
+    let grade = body["grade"].as_i64().filter(|g| (1..=6).contains(g)).map(|g| g as i32);
+    let stream = optional(&body, "stream", 20)?;
+    let days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+    let periods = ["08:00", "08:40", "09:20", "10:20", "11:00", "11:40", "14:00", "14:40"];
+
+    let mut tx = state.db.begin().await?;
+    let subjects: Vec<(i32, String, String, String)> = match (grade, stream.as_str()) {
+        (Some(g), s) if !s.is_empty() => {
+            sqlx::query_as(
+                "SELECT grade, stream, subject, teacher_id::text FROM class_subjects
+                 WHERE grade = $1 AND stream = $2 ORDER BY grade, stream, subject",
+            )
+            .bind(g)
+            .bind(s)
+            .fetch_all(&mut *tx)
+            .await?
+        }
+        _ => {
+            sqlx::query_as(
+                "SELECT grade, stream, subject, teacher_id::text FROM class_subjects
+                 ORDER BY grade, stream, subject",
+            )
+            .fetch_all(&mut *tx)
+            .await?
+        }
+    };
+
+    let mut added = 0usize;
+    for (g, st, subj, tid) in subjects {
+        // Ensure each assigned subject has at least 2 lessons/week if slots are available
+        let (existing_count,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM timetable WHERE grade = $1 AND stream = $2 AND lower(subject) = lower($3)",
+        )
+        .bind(g)
+        .bind(&st)
+        .bind(&subj)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let target = 2i64.saturating_sub(existing_count);
+        let mut placed = 0i64;
+        'outer: for day in &days {
+            if placed >= target {
+                break;
+            }
+            for period in &periods {
+                if placed >= target {
+                    break 'outer;
+                }
+                // Check if class or teacher is already busy at (day, period)
+                let (busy,): (bool,) = sqlx::query_as(
+                    "SELECT EXISTS (
+                        SELECT 1 FROM timetable
+                        WHERE day = $1 AND period = $2
+                          AND ((grade = $3 AND stream = $4) OR teacher_id::text = $5)
+                    )",
+                )
+                .bind(day)
+                .bind(period)
+                .bind(g)
+                .bind(&st)
+                .bind(&tid)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !busy {
+                    sqlx::query(
+                        "INSERT INTO timetable (day, period, subject, teacher_id, grade, stream, room)
+                         VALUES ($1, $2, $3, $4::uuid, $5, $6, $7)",
+                    )
+                    .bind(day)
+                    .bind(period)
+                    .bind(&subj)
+                    .bind(&tid)
+                    .bind(g)
+                    .bind(&st)
+                    .bind(format!("Grade {g} {st}"))
+                    .execute(&mut *tx)
+                    .await?;
+                    placed += 1;
+                    added += 1;
+                    break; // Spread across different days
+                }
+            }
+        }
+    }
+
+    tx.commit().await?;
+    record(&state, &user, "Teachers", "Timetable Optimized", &format!("{added} conflict-free lessons scheduled")).await?;
+    created(json!({ "scheduled": added }))
 }
