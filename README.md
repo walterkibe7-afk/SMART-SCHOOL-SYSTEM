@@ -106,7 +106,9 @@ Bus progress comes from the Transport officer, who starts a trip under **Transpo
 
 - The Rust backend suite is passing: 55 tests pass (`3` unit, `7` API, `13` auth, and `32` school tests).
 - The frontend production build and TypeScript typecheck pass in the Podman web image.
-- Frontend and backend changes are migration-backed; PostgreSQL migrations `0017` through `0020` cover offline timestamps, finance, student enrichment, CBC/IEP, and seating utilities.
+- Frontend and backend changes are migration-backed; PostgreSQL migrations `0018` through `0021` cover offline timestamps, finance, student enrichment, CBC/IEP, and seating utilities.
+
+**Existing databases:** If an earlier development version applied the offline, finance, enrichment, or CBC migrations as versions `0017`–`0020`, back up the database and inspect its SQLx migration history before upgrading. These migrations were renumbered to follow the published driver-role migration; SQLx will reject conflicting histories rather than reconcile them automatically.
 
 ## Known Bugs and Verification Notes
 
