@@ -16,7 +16,7 @@ use axum::{
 use serde_json::{json, Value};
 use sqlx::PgPool;
 
-pub const ROLES: [&str; 11] = [
+pub const ROLES: [&str; 12] = [
     "Admin",
     "Registrar",
     "Teacher",
@@ -28,6 +28,7 @@ pub const ROLES: [&str; 11] = [
     "Store keeper",
     "Librarian",
     "Parent",
+    "Driver",
 ];
 
 /// Sign-ups allowed in an hour, and waiting at once, so strangers cannot flood the list.

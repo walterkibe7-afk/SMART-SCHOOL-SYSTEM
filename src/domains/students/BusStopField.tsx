@@ -11,13 +11,30 @@ export const BusStopField: React.FC<{ student: Student }> = ({ student }) => {
   );
   const theirRoute = state.routes.find((r) => r.id === sibling?.transportRouteId);
   const theirStop = theirRoute?.stops.find((s) => s.id === sibling?.stopId);
+  /** Brothers and sisters who ride a route other than this one. */
+  const apartFrom = (routeId: string) =>
+    state.students
+      .filter((s) => s.id !== student.id && s.status === 'Active' && s.transportRouteId && s.transportRouteId !== routeId)
+      .filter((s) => s.guardianIds.some((g) => student.guardianIds.includes(g)))
+      .map((s) => `${s.name} rides ${state.routes.find((r) => r.id === s.transportRouteId)?.name}`);
+  const apart = route ? apartFrom(route.id) : [];
+
+  const choose = (stopId: string) => {
+    if (!stopId) return assignStudent(student.id, { transportRouteId: null });
+    const next = state.routes.find((r) => r.stops.some((s) => s.id === stopId));
+    const others = next && next.id !== route?.id ? apartFrom(next.id) : [];
+    if (others.length === 0) return assignStudent(student.id, { stopId });
+    // There is no splitting a family: they all move, or nobody does.
+    if (!window.confirm(`${others.join(', ')}. Brothers and sisters ride the same route. Move all of them to ${next?.name}?`)) return;
+    assignStudent(student.id, { stopId, moveFamily: true });
+  };
 
   return (
     <div className="space-y-3">
       <Field label="Bus stop">
         <select
           value={student.stopId ?? (route ? 'none' : '')}
-          onChange={(e) => assignStudent(student.id, e.target.value ? { stopId: e.target.value } : { transportRouteId: null })}
+          onChange={(e) => choose(e.target.value)}
           className={inputClass}
         >
           <option value="">Self drop-off</option>
@@ -40,6 +57,9 @@ export const BusStopField: React.FC<{ student: Student }> = ({ student }) => {
             {route.stops.filter((s) => s.id !== student.stopId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </Field>
+      )}
+      {apart.length > 0 && (
+        <p className="p-3 bg-[#FDF6EC] rounded-lg text-[13px] text-[#0C1C33]">Same family, different bus: {apart.join(', ')}.</p>
       )}
       {sibling && theirStop && sibling.stopId !== student.stopId && (
         <div className="p-3 bg-[#F6F7F9] rounded-lg space-y-2">

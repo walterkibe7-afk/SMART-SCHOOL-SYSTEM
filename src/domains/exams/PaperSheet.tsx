@@ -35,7 +35,8 @@ const ScoreInput: React.FC<{ score: number | null; absent: boolean; disabled: bo
   const [draft, setDraft] = useState<string | null>(null);
   const save = () => {
     if (draft === null) return;
-    const next = draft === '' ? null : Math.max(0, Math.min(100, Number(draft)));
+    // Out of range goes to the server as typed, to be refused: rounding it down would save a wrong mark.
+    const next = draft === '' ? null : Number(draft);
     if (next !== score) onSave(next);
     setDraft(null);
   };
@@ -52,7 +53,7 @@ const ScoreInput: React.FC<{ score: number | null; absent: boolean; disabled: bo
       onChange={(e) => setDraft(e.target.value)}
       onBlur={save}
       onKeyDown={(e) => e.key === 'Enter' && save()}
-      className={`w-28 min-h-[40px] px-3 border rounded-lg font-mono tabular-nums text-sm ${
+      className={`w-20 sm:w-28 min-h-[44px] px-2 sm:px-3 border rounded-lg font-mono tabular-nums text-sm ${
         score === null && !absent ? 'border-[#FECACA] bg-[#FEF2F2]' : 'border-slate-300 bg-white'
       }`}
     />
@@ -60,14 +61,15 @@ const ScoreInput: React.FC<{ score: number | null; absent: boolean; disabled: bo
 };
 
 export const PaperSheet: React.FC<{ exam: ExamEvent; system?: GradingSystem }> = ({ exam, system = 'CBC' }) => {
-  const { state, role, activeTeacherId, updateExamMark, setAbsent, submitMarks, reopenMarks } = useSchool();
+  const { state, today, role, activeTeacherId, updateExamMark, setAbsent, submitMarks, reopenMarks } = useSchool();
   const { teaches, supervises, office } = useMyPart(exam);
   const { pupils, scores, absent, done } = useProgress(exam);
   const [error, setError] = useState('');
 
   const open = exam.started && !exam.submittedAt;
   const canEnter = open && (office || teaches);
-  const canAttend = open && (office || supervises);
+  // After the day of the paper its subject teacher may too, or they could never submit their marks.
+  const canAttend = open && (office || supervises || (teaches && exam.date < today));
   // A supervisor who neither teaches the subject nor leads the class is not sent its marks.
   const leads = state.streams.some((s) => s.grade === exam.grade && s.stream === exam.stream && s.classTeacherId === activeTeacherId);
   const showMarks = role !== 'Teacher' || teaches || leads;
@@ -84,14 +86,22 @@ export const PaperSheet: React.FC<{ exam: ExamEvent; system?: GradingSystem }> =
               ? `${done} of ${pupils.length} done (marked or absent).`
               : `${absent.size} of ${pupils.length} marked absent.`}
       </p>
+      {!office && (canEnter || canAttend) && (
+        <p className="text-[13px] font-medium text-[#0C1C33]">
+          A saved mark or absence is locked. Check before you leave the box; the exams office can correct mistakes.
+        </p>
+      )}
+      {open && !canAttend && teaches && (
+        <p className="text-[13px] text-slate-600">On the day of the paper, only its supervisor records who is absent.</p>
+      )}
       <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-[12px] font-semibold text-slate-600">
-              <th className="py-3 px-4">Pupil</th>
-              <th className="py-3 px-4">Absent</th>
-              {showMarks && <th className="py-3 px-4 whitespace-nowrap">Score (0–100)</th>}
-              {showMarks && <th className="py-3 px-4">{system === 'CBC' ? 'CBC level' : 'Grade'}</th>}
+              <th className="py-3 px-2 sm:px-4">Pupil</th>
+              <th className="py-3 px-2 sm:px-4">Absent</th>
+              {showMarks && <th className="py-3 px-2 sm:px-4 whitespace-nowrap">Score (0–100)</th>}
+              {showMarks && <th className="hidden sm:table-cell py-3 px-4">{system === 'CBC' ? 'CBC level' : 'Grade'}</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-[13px]">
@@ -101,9 +111,9 @@ export const PaperSheet: React.FC<{ exam: ExamEvent; system?: GradingSystem }> =
               const sn = state.specialNeeds.find((x) => x.studentId === p.id && x.status === 'Active');
               return (
                 <tr key={p.id}>
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-2 sm:px-4">
                     <span className="block font-medium text-[#0C1C33]">{p.name}</span>
-                    <span className="block font-mono text-[12px] text-slate-500">{p.admissionNumber}</span>
+                    <span className="block font-mono text-[12px] text-slate-500 whitespace-nowrap">{p.admissionNumber}</span>
                     {sn && (
                       <span className="inline-block mt-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[11px] font-medium">
                         IEP: {sn.category}
@@ -112,29 +122,33 @@ export const PaperSheet: React.FC<{ exam: ExamEvent; system?: GradingSystem }> =
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 px-4">
+                  <td className="py-2.5 px-2 sm:px-4">
                     <input
                       type="checkbox"
                       className="w-5 h-5"
                       aria-label={`${p.name} was absent`}
                       checked={away}
-                      disabled={!canAttend || score !== null}
-                      onChange={(e) => void run(setAbsent(exam.id, p.id, e.target.checked))}
+                      disabled={!canAttend || score !== null || (!office && away)}
+                      onChange={(e) => {
+                        const tick = e.target.checked;
+                        if (!office && !window.confirm(`Mark ${p.name} absent? You cannot undo this.`)) return;
+                        void run(setAbsent(exam.id, p.id, tick));
+                      }}
                     />
                   </td>
                   {showMarks && (
-                    <td className="py-2.5 px-4">
+                    <td className="py-2.5 px-2 sm:px-4">
                       <ScoreInput
                         score={score}
                         absent={away}
-                        disabled={!canEnter}
+                        disabled={!canEnter || (!office && score !== null)}
                         label={`Score of ${p.name}`}
                         onSave={(value) => updateExamMark(exam.id, p.id, value)}
                       />
                     </td>
                   )}
                   {showMarks && (
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="hidden sm:table-cell py-3 px-4 whitespace-nowrap">
                       {away ? (
                         'Absent'
                       ) : (

@@ -1,7 +1,7 @@
 //! Where the buses are. The newest position of a trip replaces the last one in Redis, and a thin trail is
 //! kept in the database.
 
-use super::{allow, own_records, today, transport::on_map};
+use super::{allow, own_records, today, transport::on_map, trips::own_trip};
 use crate::{
     auth::{redis_connection, User},
     error::{reject, Error, Result},
@@ -49,14 +49,15 @@ async fn save(state: &AppState, trip: &str, lat: f64, lng: f64) -> Result<()> {
     Ok(())
 }
 
-/// Takes a bus's position. For now only from the transport office: no tracker is connected yet.
+/// Takes a bus's position from its driver's phone, or from the transport office.
 pub async fn report(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path(trip): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<StatusCode> {
-    allow(&user, &["Admin", "Transport officer"])?;
+    allow(&user, &["Admin", "Transport officer", "Driver"])?;
+    own_trip(&state, &user, &trip).await?;
     let (lat, lng) = on_map(&body)?;
     save(&state, &trip, lat, lng).await?;
     Ok(StatusCode::NO_CONTENT)

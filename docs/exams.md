@@ -48,6 +48,8 @@ submit** (earlier papers). The exams office sees **Today's papers** and **Waitin
 - Absences and marks open at the paper's start time, by the school's clock (Nairobi), never the device's.
 - Marks are from 0 to 100. Only the subject's teacher in that class, or the exams office, enters them.
 - A pupil is either marked or absent. An absent pupil has no mark, and it does not count in any average.
+- Absences are recorded by the supervisor. After the day of the paper, its subject teacher may record them too.
+- A teacher only fills in missing marks. A saved mark or absence is locked to them; the exams office can correct it.
 - Marks can be submitted only when every pupil in the class is marked or absent.
 - Submitted marks and absences cannot change until the exams office reopens the paper.
 - While a teacher supervises a paper, on that day they get that class's list, including health notes.

@@ -2,11 +2,13 @@ node_modules/
 build/
 dist/
 coverage/
+backend/target/
 .DS_Store
 *.log
 logs/
 .env*
 test-accounts.csv
 test-parent-accounts.csv
+test-driver-accounts.csv
 !.env.example
 backups/

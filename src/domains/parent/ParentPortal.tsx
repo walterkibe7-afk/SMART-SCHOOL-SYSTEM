@@ -28,7 +28,7 @@ const t = {
   transport: 'School transport', noTransport: 'Your child does not use school transport.',
   noTrip: 'No trip has started yet today.', Morning: 'Morning, to school', Evening: 'Evening, to home',
   Waiting: 'Waiting for the bus', boarded: 'On the bus', school: 'Arrived at school', home: 'Dropped off', notRiding: 'Did not ride',
-  stop: 'Bus stop', eveningStop: 'evening', noStop: 'not chosen yet',
+  stop: 'Area', eveningStop: 'evening', noStop: 'not chosen yet', pickup: 'Pick-up point',
   bus: 'Bus', driver: 'Driver', leaves: 'Leaves at', refreshes: 'This updates by itself.',
   fees: 'Fees', termFee: 'Term fee', busFee: 'Transport', forward: 'From last term', paid: 'Paid', balance: 'Balance', cleared: 'Fees are fully paid.',
   howToPay: 'Pay through the school office. Your balance changes once the payment is recorded.', receipts: 'Payments received',
@@ -268,6 +268,7 @@ export const ParentPortal: React.FC = () => {
                   {t.stop}: {stopOf(child, state.routes, 'Morning')?.name ?? t.noStop}
                   {child.eveningStopId && ` · ${t.eveningStop}: ${stopOf(child, state.routes, 'Evening')?.name}`}
                 </p>
+                {child.home && <p>{t.pickup}: {child.home.landmark}</p>}
                 <p>{t.leaves}: {route.morningDeparture} / {route.eveningDeparture}</p>
                 {bus && <p>{t.bus}: {bus.regNumber} · {t.driver}: {bus.driverName} (<a className="underline" href={`tel:${bus.driverPhone}`}>{bus.driverPhone}</a>)</p>}
               </div>
